@@ -13,14 +13,16 @@ const ANDROID_SDK_CANDIDATES = [
   '/usr/local/share/android-sdk'
 ].filter(Boolean);
 
-function findExecutable(name, extraPaths = []) {
+const COMMON_BIN_DIRS = ['/opt/homebrew/bin', '/usr/local/bin', path.join(HOME, '.local/bin')];
+
+export function findExecutable(name, extraPaths = []) {
   for (const candidate of extraPaths) {
     if (candidate && fs.existsSync(candidate)) {
       return candidate;
     }
   }
   const pathDirs = (process.env.PATH || '').split(path.delimiter).filter(Boolean);
-  for (const dir of pathDirs) {
+  for (const dir of [...pathDirs, ...COMMON_BIN_DIRS]) {
     const full = path.join(dir, name);
     if (fs.existsSync(full)) {
       return full;
@@ -29,20 +31,26 @@ function findExecutable(name, extraPaths = []) {
   return null;
 }
 
-export function resolveTools() {
-  const adbExtras = ANDROID_SDK_CANDIDATES.map((sdk) => path.join(sdk, 'platform-tools', 'adb'));
+export function resolveTools(overrides = {}) {
+  const adbExtras = [overrides.customAdbPath, ...ANDROID_SDK_CANDIDATES.map((sdk) => path.join(sdk, 'platform-tools', 'adb'))].filter(Boolean);
   const emulatorExtras = ANDROID_SDK_CANDIDATES.map((sdk) => path.join(sdk, 'emulator', 'emulator'));
+  const scrcpyExtras = overrides.customScrcpyPath ? [overrides.customScrcpyPath] : [];
 
   return {
     adb: findExecutable('adb', adbExtras),
     emulator: findExecutable('emulator', emulatorExtras),
+    scrcpy: findExecutable('scrcpy', scrcpyExtras),
     xcrun: findExecutable('xcrun', ['/usr/bin/xcrun']),
-    idb: findExecutable('idb', [path.join(HOME, '.local/bin/idb'), '/opt/homebrew/bin/idb', '/usr/local/bin/idb']),
-    pymobiledevice3: findExecutable('pymobiledevice3', [
-      path.join(HOME, '.local/bin/pymobiledevice3'),
-      '/opt/homebrew/bin/pymobiledevice3',
-      '/usr/local/bin/pymobiledevice3'
-    ])
+    idb: findExecutable('idb'),
+    pymobiledevice3: findExecutable('pymobiledevice3'),
+    idevice_id: findExecutable('idevice_id'),
+    ideviceinfo: findExecutable('ideviceinfo'),
+    idevicescreenshot: findExecutable('idevicescreenshot'),
+    idevicesyslog: findExecutable('idevicesyslog'),
+    idevicepair: findExecutable('idevicepair'),
+    ideviceinstaller: findExecutable('ideviceinstaller'),
+    ifuse: findExecutable('ifuse'),
+    appium: findExecutable('appium')
   };
 }
 

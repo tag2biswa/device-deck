@@ -286,3 +286,113 @@ export function parseSimctlDevices(jsonText) {
   });
   return result;
 }
+
+export function parseBluetoothDumpsys(raw) {
+  const text = String(raw || '');
+  const stateMatch = text.match(/State:\s*(ON|OFF|TURNING_ON|TURNING_OFF)/i);
+  const enabledMatch = text.match(/enabled:\s*(true|false)/i);
+  const nameMatch = text.match(/^\s*Name:\s*(.+)$/m);
+  const addrMatch = text.match(/^\s*Address:\s*([0-9A-Fa-f:X]{17})/m);
+
+  const bondedDevices = [];
+  const bondedSection = text.match(/Bonded devices:\s*\d*\s*\r?\n([\s\S]*?)(?:\r?\n\s*\r?\n|\r?\n\S|$)/i);
+  if (bondedSection) {
+    for (const line of bondedSection[1].split(/\r?\n/)) {
+      const trimmed = line.trim();
+      const macMatch = trimmed.match(/^([0-9A-Fa-f:X]{17})\b(.*)$/);
+      if (!macMatch) continue;
+      const address = macMatch[1];
+      let rest = macMatch[2]
+        .trim()
+        // Remove optional "(Public) => XX:XX:XX:XX:XX:XX(Public)" prefix
+        .replace(/^\([^)]*\)\s*=>\s*[0-9A-Fa-f:X]{17}(?:\([^)]*\))?\s*/, '')
+        // Remove bracketed metadata tokens like [BR/EDR] [0x240408] [ACL BR/EDR:N LE:N]
+        .replace(/^(?:\[[^\]]*\]\s*)+/, '')
+        .trim();
+      if (rest) {
+        bondedDevices.push({ address, name: rest });
+      }
+    }
+  }
+
+  const connectedProfiles = [];
+  const profileLines = text.matchAll(/Profile:\s*([^\n]+)\n[\s\S]*?(?:mCurrentDevice|Active device|Connected):\s*([^\n]+)/gi);
+  for (const m of profileLines) {
+    const dev = m[2].trim();
+    if (dev && dev !== 'null' && dev !== 'None' && dev !== 'false') {
+      connectedProfiles.push({ profile: m[1].trim(), detail: dev });
+    }
+  }
+
+  const enabled =
+    stateMatch ? stateMatch[1].toUpperCase() === 'ON' : enabledMatch ? enabledMatch[1].toLowerCase() === 'true' : false;
+
+  return {
+    enabled,
+    state: stateMatch ? stateMatch[1].toUpperCase() : enabled ? 'ON' : 'OFF',
+    adapterName: nameMatch ? nameMatch[1].trim() : null,
+    address: addrMatch ? addrMatch[1].trim() : null,
+    bondedDevices,
+    connectedProfiles,
+    raw: text.slice(0, 8000)
+  };
+}
+
+export function parseIdeviceInfo(raw) {
+  const info = {};
+  for (const line of String(raw || '').split(/\r?\n/)) {
+    const idx = line.indexOf(':');
+    if (idx <= 0) continue;
+    const key = line.slice(0, idx).trim();
+    const val = line.slice(idx + 1).trim();
+    info[key] = val;
+  }
+  return info;
+}
+
+export function parseIdeviceInstallerList(raw) {
+  const apps = [];
+  for (const line of String(raw || '').split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('CFBundleIdentifier')) continue;
+    // Format: com.apple.mobilesafari, "18.2", "Safari"
+    const m = trimmed.match(/^([^,\s]+)\s*,\s*"([^"]*)"\s*,\s*"([^"]*)"/);
+    if (m) {
+      apps.push({
+        packageName: m[1],
+        version: m[2],
+        displayName: m[3] || m[1],
+        apkPath: null,
+        isSystem: m[1].startsWith('com.apple.')
+      });
+    }
+  }
+  return apps.sort((a, b) => a.packageName.localeCompare(b.packageName));
+}
+
+export function parseIdeviceSyslogLine(line) {
+  const m = String(line || '').match(/^([A-Z][a-z]{2}\s+\d+\s+\d{2}:\d{2}:\d{2})\s+\S+\s+([^\[\s(]+)(?:\(([^)]+)\))?\[(\d+)\]\s+<([^>]+)>:\s?(.*)$/);
+  if (m) {
+    const sev = m[5].toLowerCase();
+    const level = sev.includes('err') || sev.includes('crit') || sev.includes('fault') ? 'E' : sev.includes('warn') ? 'W' : sev.includes('debug') ? 'D' : 'I';
+    return {
+      timestamp: m[1],
+      pid: m[4],
+      tid: '',
+      level,
+      tag: m[2],
+      message: m[6],
+      raw: line
+    };
+  }
+  return {
+    timestamp: '',
+    pid: '',
+    tid: '',
+    level: 'I',
+    tag: 'ios',
+    message: line,
+    raw: line
+  };
+}
+

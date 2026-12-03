@@ -5,6 +5,7 @@ import {
   File,
   Folder,
   FolderPlus,
+  History,
   Pencil,
   RefreshCw,
   Trash2,
@@ -13,7 +14,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
-import type { Device, FileEntry, FilePreview } from '../types';
+import type { Device, FileEntry, FilePreview, TransferRecord } from '../types';
 
 interface Props {
   device: Device;
@@ -35,7 +36,19 @@ export function FileExplorer({ device, onNotify }: Props) {
   const [search, setSearch] = useState('');
   const [dragging, setDragging] = useState(false);
   const [preview, setPreview] = useState<FilePreview | null>(null);
+  const [transferring, setTransferring] = useState<string | null>(null);
+  const [showHistory, setShowHistory] = useState(false);
+  const [transfers, setTransfers] = useState<TransferRecord[]>([]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const loadTransfers = async () => {
+    try {
+      const res = await api.getTransfers(60);
+      setTransfers(res.transfers);
+    } catch {
+      // ignore
+    }
+  };
 
   const loadDir = async (targetPath: string) => {
     setLoading(true);
@@ -54,19 +67,23 @@ export function FileExplorer({ device, onNotify }: Props) {
     const startPath = device.platform === 'android' ? '/sdcard' : '/';
     setCwd(startPath);
     loadDir(startPath);
+    loadTransfers();
   }, [device.id]);
 
   const handleUpload = async (files: FileList | File[]) => {
     if (!files.length) return;
     setLoading(true);
+    setTransferring(`Pushing ${files.length} file(s) to ${cwd}...`);
     try {
       const res = await api.pushFiles(device.id, cwd, files);
       onNotify(`Pushed ${res.pushed.length} file(s) to ${cwd}`);
-      await loadDir(cwd);
+      await Promise.all([loadDir(cwd), loadTransfers()]);
     } catch (err) {
       onNotify((err as Error).message, true);
+      loadTransfers();
     } finally {
       setLoading(false);
+      setTransferring(null);
     }
   };
 
@@ -149,6 +166,16 @@ export function FileExplorer({ device, onNotify }: Props) {
         <button className="btn btn-sm" onClick={() => loadDir(cwd)} disabled={loading}>
           <RefreshCw size={12} />
         </button>
+        <button
+          className={`btn btn-sm ${showHistory ? 'btn-primary' : ''}`}
+          onClick={() => {
+            setShowHistory((v) => !v);
+            loadTransfers();
+          }}
+        >
+          <History size={13} />
+          History ({transfers.length})
+        </button>
         <button className="btn btn-sm" onClick={handleCreateFolder} disabled={loading}>
           <FolderPlus size={13} />
           New Folder
@@ -201,8 +228,37 @@ export function FileExplorer({ device, onNotify }: Props) {
           if (e.dataTransfer.files.length) handleUpload(e.dataTransfer.files);
         }}
       >
-        Drag & drop files here to push directly into <span className="mono">{cwd}</span>
+        {transferring ? (
+          <span style={{ color: '#93c5fd', fontWeight: 600 }}>{transferring}</span>
+        ) : (
+          <>
+            Drag &amp; drop APK / JSON / XML / TXT / ZIP / LOG files here to push into <span className="mono">{cwd}</span>
+          </>
+        )}
       </div>
+
+      {showHistory && (
+        <div className="panel-card" style={{ maxHeight: 190, overflow: 'auto' }}>
+          <div style={{ fontWeight: 600, marginBottom: 6 }}>Recent File Transfers</div>
+          {transfers.length === 0 ? (
+            <div style={{ color: 'var(--text-muted)' }}>No transfers recorded yet.</div>
+          ) : (
+            transfers.map((tr) => (
+              <div key={tr.id} style={{ display: 'flex', justifyContent: 'space-between', gap: 10, fontSize: 11.5, padding: '3px 0', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+                <span>
+                  <span className={`status-pill ${tr.status === 'success' ? 'online' : 'failed'}`} style={{ marginRight: 6 }}>
+                    {tr.direction.toUpperCase()}
+                  </span>
+                  <span className="mono">{tr.localPath}</span> &rarr; <span className="mono">{tr.remotePath}</span>
+                </span>
+                <span className="mono" style={{ color: 'var(--text-muted)' }}>
+                  {formatBytes(tr.sizeBytes)} · {tr.createdAt.slice(11, 19)}
+                </span>
+              </div>
+            ))
+          )}
+        </div>
+      )}
 
       <div className="table-wrap">
         <table>

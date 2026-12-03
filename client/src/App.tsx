@@ -1,13 +1,29 @@
-import { Bug, FolderOpen, Info, Layers, Package, Smartphone } from 'lucide-react';
+import {
+  Activity,
+  CarFront,
+  Columns2,
+  Cpu,
+  FolderOpen,
+  History,
+  LayoutDashboard,
+  Package,
+  Settings,
+  Smartphone,
+  Terminal,
+  Workflow as WorkflowIcon
+} from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from './api';
 import { AppManager } from './components/AppManager';
-import { DebugWorkspace } from './components/DebugWorkspace';
-import { DeviceInfoAndShell } from './components/DeviceInfoAndShell';
-import { DeviceSidebar } from './components/DeviceSidebar';
+import { AutomationStudio } from './components/AutomationStudio';
+import { DashboardView } from './components/DashboardView';
+import { DeviceManagerView } from './components/DeviceManagerView';
+import { DiagnosticsView } from './components/DiagnosticsView';
+import { DualWorkspace } from './components/DualWorkspace';
 import { FileExplorer } from './components/FileExplorer';
-import { ScreenMirror } from './components/ScreenMirror';
-import type { Capabilities, Device, UiNode } from './types';
+import { SettingsView } from './components/SettingsView';
+import { TestHistoryView } from './components/TestHistoryView';
+import type { Capabilities, Device, NavSection, TestRun, UiNode } from './types';
 
 function flattenNodes(root: UiNode | null): UiNode[] {
   if (!root) return [];
@@ -22,15 +38,34 @@ function flattenNodes(root: UiNode | null): UiNode[] {
   return list;
 }
 
+const NAV_ITEMS: Array<{ id: NavSection; label: string; icon: typeof LayoutDashboard }> = [
+  { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+  { id: 'workspace', label: 'Device Workspace', icon: Columns2 },
+  { id: 'devices', label: 'Device Manager', icon: Smartphone },
+  { id: 'files', label: 'File Explorer', icon: FolderOpen },
+  { id: 'apps', label: 'Application Manager', icon: Package },
+  { id: 'logs', label: 'Logcat & Diagnostics', icon: Terminal },
+  { id: 'automation', label: 'Automation Studio', icon: WorkflowIcon },
+  { id: 'history', label: 'Test History', icon: History },
+  { id: 'settings', label: 'Settings', icon: Settings }
+];
+
 export function App() {
+  const [nav, setNav] = useState<NavSection>('workspace');
   const [devices, setDevices] = useState<Device[]>([]);
   const [capabilities, setCapabilities] = useState<Capabilities | null>(null);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [loadingDevices, setLoadingDevices] = useState(false);
-  const [activeTab, setActiveTab] = useState<'files' | 'debug' | 'apps' | 'info'>('files');
+  const [runs, setRuns] = useState<TestRun[]>([]);
+  const [androidId, setAndroidId] = useState<string | null>(null);
+  const [iosId, setIosId] = useState<string | null>(null);
+  const [utilityTarget, setUtilityTarget] = useState<'android' | 'ios'>('android');
+
   const [uiTree, setUiTree] = useState<UiNode | null>(null);
   const [selectedUiNode, setSelectedUiNode] = useState<UiNode | null>(null);
   const [showUiOverlay, setShowUiOverlay] = useState(false);
+
+  const [activeRunId, setActiveRunId] = useState<string | null>(null);
+  const [selectedHistoryRunId, setSelectedHistoryRunId] = useState<string | null>(null);
+  const [manualGate, setManualGate] = useState<{ runId: string; stepId: string; instructions: string } | null>(null);
   const [toast, setToast] = useState<{ msg: string; isError?: boolean } | null>(null);
 
   const notify = useCallback((msg: string, isError = false) => {
@@ -44,49 +79,79 @@ export function App() {
   }, [toast]);
 
   const refreshAll = useCallback(async () => {
-    setLoadingDevices(true);
     try {
-      const [caps, devRes] = await Promise.all([api.getCapabilities(), api.getDevices()]);
+      const [caps, devRes, runsRes] = await Promise.all([api.getCapabilities(), api.getDevices(), api.getRuns(30)]);
       setCapabilities(caps);
       setDevices(devRes.devices);
-      setSelectedId((prev) => {
-        if (prev && devRes.devices.some((d) => d.id === prev)) return prev;
-        const firstOnline = devRes.devices.find((d) => d.status === 'online');
-        return firstOnline?.id || devRes.devices[0]?.id || null;
+      setRuns(runsRes.runs);
+
+      const androids = devRes.devices.filter((d) => d.platform === 'android');
+      const ioss = devRes.devices.filter((d) => d.platform === 'ios');
+
+      setAndroidId((prev) => {
+        if (prev && androids.some((d) => d.id === prev)) return prev;
+        return androids.find((d) => d.status === 'online')?.id || androids[0]?.id || null;
+      });
+
+      setIosId((prev) => {
+        if (prev && ioss.some((d) => d.id === prev)) return prev;
+        return ioss.find((d) => d.status === 'online')?.id || ioss[0]?.id || null;
       });
     } catch (err) {
       notify((err as Error).message, true);
-    } finally {
-      setLoadingDevices(false);
     }
   }, [notify]);
 
   useEffect(() => {
     refreshAll();
     const interval = setInterval(refreshAll, 6000);
-    return () => clearInterval(interval);
-  }, [refreshAll]);
 
-  const selectedDevice = useMemo(
-    () => devices.find((d) => d.id === selectedId) || null,
-    [devices, selectedId]
-  );
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const ws = new WebSocket(`${proto}//${window.location.host}/ws/events`);
+    ws.onmessage = (event) => {
+      try {
+        const msg = JSON.parse(event.data);
+        if (msg.type === 'devices' && Array.isArray(msg.devices)) {
+          setDevices(msg.devices);
+        } else if (msg.type === 'automation') {
+          if (msg.type === 'automation' && msg.stepId && msg.instructions) {
+            setManualGate({ runId: msg.runId, stepId: msg.stepId, instructions: msg.instructions });
+          } else if (msg.status && ['passed', 'failed', 'aborted'].includes(msg.status)) {
+            setManualGate(null);
+            api.getRuns(30).then((r) => setRuns(r.runs)).catch(() => {});
+            notify(`Workflow finished: ${msg.status.toUpperCase()}`, msg.status !== 'passed');
+          }
+        }
+      } catch {
+        // ignore
+      }
+    };
+
+    return () => {
+      clearInterval(interval);
+      ws.close();
+    };
+  }, [refreshAll, notify]);
+
+  const androidDevice = useMemo(() => devices.find((d) => d.id === androidId) || null, [devices, androidId]);
+  const iosDevice = useMemo(() => devices.find((d) => d.id === iosId) || null, [devices, iosId]);
+  const utilityDevice = utilityTarget === 'android' ? androidDevice : iosDevice;
 
   useEffect(() => {
     setUiTree(null);
     setSelectedUiNode(null);
     setShowUiOverlay(false);
-  }, [selectedId]);
+  }, [androidId]);
 
   const flatUiNodes = useMemo(() => flattenNodes(uiTree), [uiTree]);
 
   const handleCaptureUi = async () => {
-    if (!selectedDevice || selectedDevice.platform !== 'android') return;
+    if (!androidDevice || androidDevice.status !== 'online') return;
     try {
-      const res = await api.inspectUi(selectedDevice.id);
+      const res = await api.inspectUi(androidDevice.id);
       setUiTree(res.tree);
       setShowUiOverlay(true);
-      notify('Captured UI hierarchy');
+      notify('Captured Android HU UI hierarchy');
     } catch (err) {
       notify((err as Error).message, true);
     }
@@ -100,136 +165,216 @@ export function App() {
     setShowUiOverlay((v) => !v);
   };
 
+  const launchBtWorkflow = async () => {
+    setNav('automation');
+    try {
+      const res = await api.startRun({
+        workflowId: 'builtin-bt-pairing',
+        androidId: androidDevice?.id || null,
+        iosId: iosDevice?.id || null
+      });
+      setActiveRunId(res.runId);
+      notify(`Started HU <-> iPhone Bluetooth Pairing (${res.runId})`);
+    } catch (err) {
+      notify((err as Error).message, true);
+    }
+  };
+
   return (
-    <div className="app-shell">
+    <div className="workbench-shell">
       <header className="topbar">
         <div className="brand">
           <div className="brand-badge">
-            <Layers size={17} />
+            <CarFront size={16} />
           </div>
-          <span>DeviceDeck</span>
-          <span style={{ fontWeight: 400, fontSize: 12, color: 'var(--text-secondary)' }}>
-            Visual Device & Emulator Cockpit
+          <span>AutoLab Workbench</span>
+          <span style={{ fontWeight: 400, fontSize: 11.5, color: 'var(--text-secondary)' }}>
+            Android Automotive / IVI &amp; Apple CarPlay Lab
           </span>
         </div>
 
         <div className="topbar-meta">
-          {selectedDevice && (
-            <span className="status-pill online" style={{ background: 'var(--bg-card)', color: 'var(--text-primary)', border: '1px solid var(--border)' }}>
-              <Smartphone size={12} />
-              {selectedDevice.name} · {selectedDevice.platform.toUpperCase()}
-            </span>
+          {capabilities?.simulatedMode && <span className="status-pill simulated">SIMULATED MODE ACTIVE</span>}
+          <span className={`status-pill ${androidDevice?.status || 'offline'}`}>
+            <Cpu size={11} />
+            HU: {androidDevice ? androidDevice.name : 'Disconnected'}
+          </span>
+          <span className={`status-pill ${iosDevice?.status || 'offline'}`}>
+            <Smartphone size={11} />
+            iPhone: {iosDevice ? iosDevice.name : 'Disconnected'}
+          </span>
+          {activeRunId && manualGate && (
+            <button className="btn btn-sm btn-primary" onClick={() => setNav('automation')}>
+              <Activity size={12} /> Manual Gate Pending
+            </button>
           )}
         </div>
       </header>
 
-      <div className="main-grid">
-        <DeviceSidebar
-          devices={devices}
-          selectedId={selectedId}
-          capabilities={capabilities}
-          loading={loadingDevices}
-          onSelect={(d) => setSelectedId(d.id)}
-          onRefresh={refreshAll}
-          onStart={async (d) => {
-            try {
-              await api.startDevice(d.id);
-              notify(`Starting ${d.name}...`);
-              setTimeout(refreshAll, 2500);
-            } catch (err) {
-              notify((err as Error).message, true);
-            }
-          }}
-          onStop={async (d) => {
-            try {
-              await api.stopDevice(d.id);
-              notify(`Stopped ${d.name}`);
-              setTimeout(refreshAll, 1500);
-            } catch (err) {
-              notify((err as Error).message, true);
-            }
-          }}
-          onConnectWireless={async (hostPort) => {
-            try {
-              const res = await api.connectWireless(hostPort);
-              notify(res.output || `Connected to ${hostPort}`);
-              await refreshAll();
-            } catch (err) {
-              notify((err as Error).message, true);
-            }
-          }}
-          onPairWireless={async (hostPort, code) => {
-            try {
-              const res = await api.pairWireless(hostPort, code);
-              notify(res.output || `Paired with ${hostPort}`);
-              await refreshAll();
-            } catch (err) {
-              notify((err as Error).message, true);
-            }
-          }}
-        />
-
-        <ScreenMirror
-          device={selectedDevice}
-          uiNodes={flatUiNodes}
-          selectedUiNodeId={selectedUiNode?.id || null}
-          showUiOverlay={showUiOverlay}
-          onToggleUiOverlay={handleToggleUiOverlay}
-          onSelectUiNode={(node) => {
-            setSelectedUiNode(node);
-            setActiveTab('debug');
-          }}
-          onNotify={notify}
-        />
-
-        <main className="workspace-pane">
-          <div className="tab-bar">
-            <button className={`tab-btn ${activeTab === 'files' ? 'active' : ''}`} onClick={() => setActiveTab('files')}>
-              <FolderOpen size={14} />
-              Files (Push / Pull)
-            </button>
-            <button className={`tab-btn ${activeTab === 'debug' ? 'active' : ''}`} onClick={() => setActiveTab('debug')}>
-              <Bug size={14} />
-              Debugger & Logs
-            </button>
-            <button className={`tab-btn ${activeTab === 'apps' ? 'active' : ''}`} onClick={() => setActiveTab('apps')}>
-              <Package size={14} />
-              Apps & Install
-            </button>
-            <button className={`tab-btn ${activeTab === 'info' ? 'active' : ''}`} onClick={() => setActiveTab('info')}>
-              <Info size={14} />
-              Device & Shell
-            </button>
+      <div className="workbench-body">
+        <aside className="nav-rail">
+          <div className="nav-list">
+            {NAV_ITEMS.map((item) => {
+              const Icon = item.icon;
+              return (
+                <button
+                  key={item.id}
+                  className={`nav-item ${nav === item.id ? 'active' : ''}`}
+                  onClick={() => setNav(item.id)}
+                >
+                  <Icon size={15} />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
           </div>
 
-          {!selectedDevice ? (
-            <div className="empty-state">
-              <Layers size={38} color="var(--text-muted)" />
-              <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>Select a device to inspect</div>
-              <div>Browse files, stream live logs, install apps, and control the screen visually without CLI commands.</div>
+          <div className="cap-grid">
+            <div style={{ fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', fontSize: 10 }}>
+              Bench Adapters
             </div>
-          ) : selectedDevice.status !== 'online' && activeTab !== 'info' ? (
-            <div className="empty-state">
-              <Smartphone size={36} color="var(--text-muted)" />
-              <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>Device is {selectedDevice.status}</div>
-              <div>Bring {selectedDevice.name} online to browse files, inspect logs, and manage apps.</div>
+            <div className="cap-row">
+              <span>ADB</span>
+              <span className="mono">{capabilities?.android.adb ? 'Ready' : 'Missing'}</span>
             </div>
-          ) : (
-            <>
-              {activeTab === 'files' && <FileExplorer device={selectedDevice} onNotify={notify} />}
-              {activeTab === 'debug' && (
-                <DebugWorkspace
-                  device={selectedDevice}
-                  uiTree={uiTree}
-                  selectedUiNode={selectedUiNode}
-                  onCaptureUi={handleCaptureUi}
-                  onSelectUiNode={(node) => setSelectedUiNode(node)}
-                  onNotify={notify}
-                />
+            <div className="cap-row">
+              <span>scrcpy</span>
+              <span className="mono">{capabilities?.android.scrcpy ? 'Ready' : 'Fallback'}</span>
+            </div>
+            <div className="cap-row">
+              <span>libimobiledevice</span>
+              <span className="mono">{capabilities?.ios.libimobiledevice ? 'Ready' : 'Missing'}</span>
+            </div>
+            <div className="cap-row">
+              <span>WDA (XCTest)</span>
+              <span className="mono">{capabilities?.ios.wdaReachable ? 'Connected' : 'Off'}</span>
+            </div>
+          </div>
+        </aside>
+
+        <main className="content-stage">
+          {nav === 'dashboard' && (
+            <DashboardView
+              devices={devices}
+              capabilities={capabilities}
+              runs={runs}
+              androidDevice={androidDevice}
+              iosDevice={iosDevice}
+              onNavigate={setNav}
+              onRefresh={refreshAll}
+              onQuickStartBtWorkflow={launchBtWorkflow}
+            />
+          )}
+
+          {nav === 'workspace' && (
+            <DualWorkspace
+              devices={devices}
+              capabilities={capabilities}
+              androidDevice={androidDevice}
+              iosDevice={iosDevice}
+              onSelectAndroid={(id) => setAndroidId(id || null)}
+              onSelectIos={(id) => setIosId(id || null)}
+              uiNodes={flatUiNodes}
+              selectedUiNodeId={selectedUiNode?.id || null}
+              showUiOverlay={showUiOverlay}
+              onToggleUiOverlay={handleToggleUiOverlay}
+              onSelectUiNode={(node) => {
+                setSelectedUiNode(node);
+                setNav('logs');
+              }}
+              onRefresh={refreshAll}
+              onRunBtWorkflow={launchBtWorkflow}
+              onNotify={notify}
+            />
+          )}
+
+          {nav === 'devices' && (
+            <DeviceManagerView
+              devices={devices}
+              capabilities={capabilities}
+              androidId={androidId}
+              iosId={iosId}
+              onSelectAndroid={(id) => setAndroidId(id)}
+              onSelectIos={(id) => setIosId(id)}
+              onRefresh={refreshAll}
+              onNotify={notify}
+            />
+          )}
+
+          {(nav === 'files' || nav === 'apps') && (
+            <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
+              <div className="sync-bar">
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                  <strong>Target Device:</strong>
+                  <button
+                    className={`btn btn-sm ${utilityTarget === 'android' ? 'btn-primary' : ''}`}
+                    onClick={() => setUtilityTarget('android')}
+                  >
+                    Android HU ({androidDevice?.name || 'None'})
+                  </button>
+                  <button
+                    className={`btn btn-sm ${utilityTarget === 'ios' ? 'btn-primary' : ''}`}
+                    onClick={() => setUtilityTarget('ios')}
+                  >
+                    iPhone ({iosDevice?.name || 'None'})
+                  </button>
+                </div>
+              </div>
+              {!utilityDevice || utilityDevice.status !== 'online' ? (
+                <div className="empty-state">
+                  <Smartphone size={36} color="var(--text-muted)" />
+                  <div>Assign and connect an online {utilityTarget === 'android' ? 'Android Head Unit' : 'iPhone'} to use this tool.</div>
+                </div>
+              ) : nav === 'files' ? (
+                <FileExplorer device={utilityDevice} onNotify={notify} />
+              ) : (
+                <AppManager device={utilityDevice} onNotify={notify} />
               )}
-              {activeTab === 'apps' && <AppManager device={selectedDevice} onNotify={notify} />}
-              {activeTab === 'info' && <DeviceInfoAndShell device={selectedDevice} onNotify={notify} />}
-            </>
+            </div>
+          )}
+
+          {nav === 'logs' && (
+            <DiagnosticsView
+              androidDevice={androidDevice}
+              iosDevice={iosDevice}
+              uiTree={uiTree}
+              selectedUiNode={selectedUiNode}
+              onCaptureUi={handleCaptureUi}
+              onSelectUiNode={(node) => setSelectedUiNode(node)}
+              onNotify={notify}
+            />
+          )}
+
+          {nav === 'automation' && (
+            <AutomationStudio
+              androidDevice={androidDevice}
+              iosDevice={iosDevice}
+              activeRunId={activeRunId}
+              manualGate={manualGate}
+              onRunStarted={(id) => setActiveRunId(id)}
+              onGateResolved={() => setManualGate(null)}
+              onOpenReport={(runId) => {
+                setSelectedHistoryRunId(runId);
+                setNav('history');
+              }}
+              onNotify={notify}
+            />
+          )}
+
+          {nav === 'history' && (
+            <TestHistoryView
+              selectedRunId={selectedHistoryRunId}
+              onSelectRunId={setSelectedHistoryRunId}
+              onNotify={notify}
+            />
+          )}
+
+          {nav === 'settings' && (
+            <SettingsView
+              capabilities={capabilities}
+              onSettingsUpdated={refreshAll}
+              onNotify={notify}
+            />
           )}
         </main>
       </div>

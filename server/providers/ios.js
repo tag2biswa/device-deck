@@ -2,16 +2,37 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { runBuffer, runExec, sanitizeRemotePath, spawnProcess } from '../utils/exec.js';
-import { parseSimctlDevices } from '../utils/parsers.js';
+import { parseIdeviceInfo, parseIdeviceInstallerList, parseIdeviceSyslogLine, parseSimctlDevices } from '../utils/parsers.js';
 
 export class IosProvider {
-  constructor(tools) {
+  constructor(tools, options = {}) {
     this.tools = tools;
+    this.getSettings = options.getSettings || (() => ({ wdaEndpoint: 'http://127.0.0.1:8100', appiumEndpoint: 'http://127.0.0.1:4723' }));
     this._capCache = null;
   }
 
+  async checkWdaReachable(endpoint) {
+    const base = (endpoint || '').replace(/\/+$/, '');
+    if (!base) return { reachable: false };
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 1200);
+      const res = await fetch(`${base}/status`, { signal: ctrl.signal });
+      clearTimeout(timer);
+      if (!res.ok) return { reachable: false };
+      const data = await res.json().catch(() => ({}));
+      return { reachable: true, sessionId: data?.sessionId || null, state: data?.value?.state || 'ready' };
+    } catch {
+      return { reachable: false };
+    }
+  }
+
   async getCapabilities(force = false) {
-    if (this._capCache && !force) return this._capCache;
+    const settings = this.getSettings();
+    const wda = await this.checkWdaReachable(settings.wdaEndpoint);
+    if (this._capCache && !force) {
+      return { ...this._capCache, wdaReachable: wda.reachable, wdaEndpoint: settings.wdaEndpoint };
+    }
 
     const checkXcrunTool = async (subtool, args = ['help']) => {
       if (!this.tools.xcrun) return false;
@@ -33,7 +54,16 @@ export class IosProvider {
       simctl,
       devicectl,
       idb: Boolean(this.tools.idb),
-      pymobiledevice3: Boolean(this.tools.pymobiledevice3)
+      pymobiledevice3: Boolean(this.tools.pymobiledevice3),
+      libimobiledevice: Boolean(this.tools.idevice_id && this.tools.ideviceinfo),
+      ideviceScreenshot: Boolean(this.tools.idevicescreenshot),
+      ideviceSyslog: Boolean(this.tools.idevicesyslog),
+      idevicePair: Boolean(this.tools.idevicepair),
+      ideviceInstaller: Boolean(this.tools.ideviceinstaller),
+      ifuse: Boolean(this.tools.ifuse),
+      appium: Boolean(this.tools.appium),
+      wdaReachable: wda.reachable,
+      wdaEndpoint: settings.wdaEndpoint
     };
     return this._capCache;
   }
@@ -58,21 +88,113 @@ export class IosProvider {
     return { root, resolved, displayPath: '/' + clean };
   }
 
-  async listDevices() {
-    const caps = await this.getCapabilities();
-    const devices = [];
-
-    if (caps.simctl) {
+  async getPhysicalDeviceDiagnostics(udid) {
+    let paired = false;
+    let trustState = 'unknown';
+    let pairMessage = '';
+    if (this.tools.idevicepair) {
       try {
-        const { stdout } = await runExec(this.tools.xcrun, ['simctl', 'list', 'devices', '-j'], {
-          timeout: 8000
-        });
-        devices.push(...parseSimctlDevices(stdout));
-      } catch {
-        // ignore simctl error
+        const { stdout } = await runExec(this.tools.idevicepair, ['-u', udid, 'validate'], { timeout: 5000 });
+        paired = stdout.toLowerCase().includes('validated pairing');
+        trustState = paired ? 'trusted' : 'unpaired';
+        pairMessage = stdout.trim();
+      } catch (err) {
+        paired = false;
+        trustState = err.message.toLowerCase().includes('trust') ? 'trust-pending' : 'unpaired';
+        pairMessage = err.message;
       }
     }
 
+    let info = {};
+    if (this.tools.ideviceinfo) {
+      try {
+        const { stdout } = await runExec(this.tools.ideviceinfo, ['-u', udid], { timeout: 5000 });
+        info = parseIdeviceInfo(stdout);
+      } catch {
+        // Fallback to --simple if device is not yet paired
+        try {
+          const { stdout } = await runExec(this.tools.ideviceinfo, ['-u', udid, '-s'], { timeout: 4000 });
+          info = parseIdeviceInfo(stdout);
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    return { paired, trustState, pairMessage, info };
+  }
+
+  async pairPhysicalDevice(udid) {
+    if (!this.tools.idevicepair) {
+      throw new Error('idevicepair is not installed. Install `libimobiledevice` via Homebrew.');
+    }
+    const { stdout } = await runExec(this.tools.idevicepair, ['-u', udid, 'pair'], { timeout: 10000 });
+    return { output: stdout.trim() };
+  }
+
+  async listDevices() {
+    const caps = await this.getCapabilities();
+    const devices = [];
+    const seenUdids = new Set();
+
+    // 1. Physical iPhones via libimobiledevice (USB + network)
+    if (this.tools.idevice_id) {
+      const usbUdids = new Set();
+      const netUdids = new Set();
+      try {
+        const { stdout } = await runExec(this.tools.idevice_id, ['-l'], { timeout: 4000 });
+        stdout.split(/\r?\n/).map((s) => s.trim()).filter(Boolean).forEach((u) => usbUdids.add(u));
+      } catch {
+        // ignore
+      }
+      try {
+        const { stdout } = await runExec(this.tools.idevice_id, ['-n'], { timeout: 4000 });
+        stdout.split(/\r?\n/).map((s) => s.trim()).filter(Boolean).forEach((u) => netUdids.add(u));
+      } catch {
+        // ignore
+      }
+
+      const allUdids = new Set([...usbUdids, ...netUdids]);
+      for (const udid of allUdids) {
+        seenUdids.add(udid);
+        const diag = await this.getPhysicalDeviceDiagnostics(udid);
+        const connType = usbUdids.has(udid) ? 'usb' : 'wifi';
+        const status = diag.paired ? 'online' : diag.trustState === 'trust-pending' ? 'unauthorized' : 'offline';
+        devices.push({
+          id: `ios:${udid}`,
+          udid,
+          serial: udid,
+          platform: 'ios',
+          kind: 'physical',
+          connectionType: connType,
+          name: diag.info.DeviceName || diag.info.ProductType || 'iPhone',
+          model: diag.info.ProductType || diag.info.ModelNumber,
+          osVersion: diag.info.ProductVersion ? `iOS ${diag.info.ProductVersion}` : undefined,
+          buildNumber: diag.info.BuildVersion,
+          bluetoothAddress: diag.info.BluetoothAddress,
+          ipAddress: diag.info.WiFiAddress || null,
+          paired: diag.paired,
+          trustState: diag.trustState,
+          pairMessage: diag.pairMessage,
+          status,
+          state: diag.paired ? 'paired' : diag.trustState,
+          capabilities: {
+            mirroring: caps.wdaReachable,
+            screenshot: Boolean(this.tools.idevicescreenshot || caps.wdaReachable),
+            recording: false,
+            touch: Boolean(caps.wdaReachable),
+            xctest: Boolean(caps.wdaReachable),
+            files: Boolean(this.tools.ifuse),
+            apps: Boolean(this.tools.ideviceinstaller),
+            syslog: Boolean(this.tools.idevicesyslog),
+            carplayLimitationNote:
+              'Physical iPhone CarPlay UI cannot be remotely clicked over USB; WDA/XCTest only controls signed apps, and system/Bluetooth/CarPlay prompts require manual interaction.'
+          }
+        });
+      }
+    }
+
+    // 2. Physical iPhones via Apple devicectl (Xcode 15+)
     if (caps.devicectl) {
       const tmpJson = path.join(os.tmpdir(), `devicedeck-ios-${Date.now()}.json`);
       try {
@@ -83,22 +205,38 @@ export class IosProvider {
         const list = raw?.result?.devices || [];
         for (const dev of list) {
           const udid = dev?.hardwareProperties?.udid || dev?.identifier;
-          if (!udid) continue;
+          if (!udid || seenUdids.has(udid)) continue;
+          seenUdids.add(udid);
           const tunnelState = dev?.connectionProperties?.tunnelState || '';
           const pairingState = dev?.connectionProperties?.pairingState || '';
           const online = tunnelState === 'connected' || pairingState === 'paired';
           devices.push({
             id: `ios:${udid}`,
             udid,
+            serial: udid,
             platform: 'ios',
             kind: 'physical',
+            connectionType: dev?.connectionProperties?.transportType || 'usb',
             name: dev?.deviceProperties?.name || dev?.hardwareProperties?.marketingName || 'iOS Device',
             model: dev?.hardwareProperties?.marketingName || dev?.hardwareProperties?.productType,
             osVersion: dev?.deviceProperties?.osVersionNumber
               ? `iOS ${dev.deviceProperties.osVersionNumber}`
               : undefined,
+            paired: pairingState === 'paired',
+            trustState: pairingState === 'paired' ? 'trusted' : pairingState || 'unknown',
             status: online ? 'online' : 'offline',
-            state: tunnelState || pairingState || 'available'
+            state: tunnelState || pairingState || 'available',
+            capabilities: {
+              mirroring: caps.wdaReachable,
+              screenshot: Boolean(this.tools.idevicescreenshot || caps.wdaReachable),
+              recording: false,
+              touch: Boolean(caps.wdaReachable),
+              xctest: Boolean(caps.wdaReachable),
+              files: false,
+              apps: true,
+              syslog: Boolean(this.tools.idevicesyslog),
+              carplayLimitationNote: 'Xcode devicectl connected; live framebuffer & CarPlay touch remain iOS-restricted.'
+            }
           });
         }
       } catch {
@@ -108,12 +246,43 @@ export class IosProvider {
       }
     }
 
+    // 3. iOS Simulators via xcrun simctl
+    if (caps.simctl) {
+      try {
+        const { stdout } = await runExec(this.tools.xcrun, ['simctl', 'list', 'devices', '-j'], {
+          timeout: 8000
+        });
+        const sims = parseSimctlDevices(stdout).map((s) => ({
+          ...s,
+          connectionType: 'simulator',
+          paired: true,
+          trustState: 'simulator',
+          capabilities: {
+            mirroring: s.status === 'online',
+            screenshot: s.status === 'online',
+            recording: false,
+            touch: Boolean(this.tools.idb) && s.status === 'online',
+            xctest: caps.wdaReachable,
+            files: true,
+            apps: s.status === 'online',
+            syslog: s.status === 'online',
+            carplayLimitationNote: this.tools.idb
+              ? 'Simulator touch enabled via fb-idb.'
+              : 'Simulator screenshots & logs active; install fb-idb for touch injection.'
+          }
+        }));
+        devices.push(...sims);
+      } catch {
+        // ignore simctl error
+      }
+    }
+
     return devices;
   }
 
   async bootSimulator(udid) {
     const caps = await this.getCapabilities();
-    if (!caps.simctl) throw new Error('xcrun simctl is not available. Select Xcode via xcode-select.');
+    if (!caps.simctl) throw new Error('xcrun simctl is not available. Select full Xcode via xcode-select.');
     await runExec(this.tools.xcrun, ['simctl', 'boot', udid], { timeout: 30000 });
     return { booted: true, udid };
   }
@@ -127,9 +296,45 @@ export class IosProvider {
 
   async captureScreen(udid) {
     const caps = await this.getCapabilities();
+
+    // 1. If WDA is reachable, try WDA /screenshot
+    if (caps.wdaReachable && caps.wdaEndpoint) {
+      try {
+        const res = await fetch(`${caps.wdaEndpoint.replace(/\/+$/, '')}/screenshot`);
+        if (res.ok) {
+          const json = await res.json();
+          if (json?.value) {
+            return Buffer.from(json.value, 'base64');
+          }
+        }
+      } catch {
+        // fallback below
+      }
+    }
+
+    // 2. Physical iPhone screenshot via libimobiledevice idevicescreenshot
+    if (this.tools.idevicescreenshot) {
+      const tmp = path.join(os.tmpdir(), `autolab-ios-${Date.now()}.png`);
+      try {
+        await runExec(this.tools.idevicescreenshot, ['-u', udid, tmp], { timeout: 8000 });
+        return fs.readFileSync(tmp);
+      } catch (err) {
+        if (!caps.simctl) {
+          throw new Error(
+            `Physical iPhone screenshot failed (${err.message}). Ensure Developer Disk Image / Developer Mode is enabled on iOS, or start WebDriverAgent.`
+          );
+        }
+      } finally {
+        fs.rmSync(tmp, { force: true });
+      }
+    }
+
+    // 3. Simulator via simctl
     if (caps.simctl) {
       return runBuffer(this.tools.xcrun, ['simctl', 'io', udid, 'screenshot', '--type=png', '-'], 8000);
     }
+
+    // 4. Optional fb-idb
     if (this.tools.idb) {
       const tmp = path.join(os.tmpdir(), `devicedeck-ios-cap-${Date.now()}.png`);
       try {
@@ -139,21 +344,61 @@ export class IosProvider {
         fs.rmSync(tmp, { force: true });
       }
     }
-    throw new Error('iOS screen capture requires Xcode (simctl) or idb.');
+
+    throw new Error(
+      'iPhone screen capture is unavailable on this host: install `libimobiledevice` (`idevicescreenshot`), configure WebDriverAgent/Appium, or install Xcode for Simulator.'
+    );
+  }
+
+  async wdaRequest(method, route, body) {
+    const settings = this.getSettings();
+    const base = (settings.wdaEndpoint || '').replace(/\/+$/, '');
+    if (!base) throw new Error('WebDriverAgent endpoint is not configured in Settings.');
+    const res = await fetch(`${base}${route}`, {
+      method,
+      headers: { 'Content-Type': 'application/json' },
+      body: body ? JSON.stringify(body) : undefined
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data?.value?.message || `WDA request failed (${res.status})`);
+    }
+    return data;
   }
 
   async sendInput(udid, payload) {
     const caps = await this.getCapabilities();
     const { type } = payload;
 
+    // Optional WDA / XCTest path for physical iOS
+    if (caps.wdaReachable) {
+      if (type === 'tap') {
+        const status = await this.wdaRequest('GET', '/status');
+        const sid = status.sessionId;
+        if (!sid) throw new Error('WDA is reachable, but no active XCTest session is started.');
+        await this.wdaRequest('POST', `/session/${sid}/wda/tap/0`, { x: Math.round(payload.x), y: Math.round(payload.y) });
+        return { ok: true, via: 'wda' };
+      }
+      if (type === 'key' && payload.key === 'KEYCODE_HOME') {
+        await this.wdaRequest('POST', '/wda/homescreen', {});
+        return { ok: true, via: 'wda' };
+      }
+      if (type === 'launchApp' && payload.bundleId) {
+        const res = await this.wdaRequest('POST', '/session', {
+          capabilities: { alwaysMatch: { bundleId: payload.bundleId } }
+        });
+        return { ok: true, via: 'wda', sessionId: res.sessionId };
+      }
+    }
+
     if (type === 'openUrl') {
-      if (!caps.simctl) throw new Error('xcrun simctl not available');
+      if (!caps.simctl) throw new Error('Deep link URL launch requires Xcode simctl or a WDA session on physical iOS.');
       await runExec(this.tools.xcrun, ['simctl', 'openurl', udid, String(payload.url || '')]);
       return { ok: true };
     }
 
     if (type === 'appearance') {
-      if (!caps.simctl) throw new Error('xcrun simctl not available');
+      if (!caps.simctl) throw new Error('Appearance toggle via CLI is only supported on iOS Simulators.');
       const mode = payload.value ? 'dark' : 'light';
       await runExec(this.tools.xcrun, ['simctl', 'ui', udid, 'appearance', mode]);
       return { ok: true, mode };
@@ -161,14 +406,7 @@ export class IosProvider {
 
     if (this.tools.idb) {
       if (type === 'tap') {
-        await runExec(this.tools.idb, [
-          'ui',
-          'tap',
-          '--udid',
-          udid,
-          String(Math.round(payload.x)),
-          String(Math.round(payload.y))
-        ]);
+        await runExec(this.tools.idb, ['ui', 'tap', '--udid', udid, String(Math.round(payload.x)), String(Math.round(payload.y))]);
         return { ok: true };
       }
       if (type === 'swipe') {
@@ -189,11 +427,7 @@ export class IosProvider {
         return { ok: true };
       }
       if (type === 'key') {
-        const buttonMap = {
-          KEYCODE_HOME: 'HOME',
-          KEYCODE_POWER: 'LOCK',
-          KEYCODE_APP_SWITCH: 'SIRI'
-        };
+        const buttonMap = { KEYCODE_HOME: 'HOME', KEYCODE_POWER: 'LOCK', KEYCODE_APP_SWITCH: 'SIRI' };
         const btn = buttonMap[payload.key];
         if (btn) {
           await runExec(this.tools.idb, ['ui', 'button', '--udid', udid, btn]);
@@ -203,11 +437,15 @@ export class IosProvider {
     }
 
     throw new Error(
-      'Direct touch/text injection on iOS requires fb-idb (`brew install idb-companion && pip3 install fb-idb`). Deep Links and Dark Mode work directly via simctl.'
+      'Remote touch/text injection on physical iPhone is restricted by iOS unless WebDriverAgent (XCTest) is active. Use manual interaction on the iPhone or configure WDA in Settings.'
     );
   }
 
   async listFiles(udid, remotePath = '/') {
+    const caps = await this.getCapabilities();
+    if (!caps.simctl && !this.tools.ifuse) {
+      throw new Error('iOS filesystem browsing is only supported for Simulators or physical iPhones with `ifuse` app document sharing.');
+    }
     const { root, resolved, displayPath } = this.resolveSafeSimulatorPath(udid, remotePath);
     const stat = fs.statSync(resolved);
     if (!stat.isDirectory()) {
@@ -287,10 +525,19 @@ export class IosProvider {
   }
 
   async listApps(udid) {
+    if (this.tools.ideviceinstaller) {
+      try {
+        const { stdout } = await runExec(this.tools.ideviceinstaller, ['-u', udid, '-l'], { timeout: 10000 });
+        const list = parseIdeviceInstallerList(stdout);
+        if (list.length > 0) return list;
+      } catch {
+        // fallback to simctl
+      }
+    }
+
     const caps = await this.getCapabilities();
     if (!caps.simctl) return [];
     const { stdout } = await runExec(this.tools.xcrun, ['simctl', 'listapps', udid], { timeout: 10000 });
-    // simctl listapps outputs OpenStep plist; parse bundle IDs reliably via plutil -> json
     const tmpPlist = path.join(os.tmpdir(), `devicedeck-apps-${Date.now()}.plist`);
     try {
       fs.writeFileSync(tmpPlist, stdout);
@@ -300,6 +547,7 @@ export class IosProvider {
         .map(([bundleId, info]) => ({
           packageName: bundleId,
           displayName: info.CFBundleDisplayName || info.CFBundleName || bundleId,
+          version: info.CFBundleShortVersionString || info.CFBundleVersion || undefined,
           apkPath: info.DataContainer || info.Path || null,
           isSystem: info.ApplicationType === 'System'
         }))
@@ -312,8 +560,14 @@ export class IosProvider {
   }
 
   async installApp(udid, localAppPath) {
+    if (this.tools.ideviceinstaller && localAppPath.endsWith('.ipa')) {
+      const { stdout } = await runExec(this.tools.ideviceinstaller, ['-u', udid, '-i', localAppPath], {
+        timeout: 120000
+      });
+      return { output: stdout.trim() || 'Installed IPA via ideviceinstaller' };
+    }
     const caps = await this.getCapabilities();
-    if (!caps.simctl) throw new Error('xcrun simctl not available');
+    if (!caps.simctl) throw new Error('App installation requires `ideviceinstaller` (.ipa) or Xcode `simctl` (.app).');
     const { stdout } = await runExec(this.tools.xcrun, ['simctl', 'install', udid, localAppPath], {
       timeout: 120000
     });
@@ -322,7 +576,17 @@ export class IosProvider {
 
   async appAction(udid, bundleId, action) {
     const caps = await this.getCapabilities();
-    if (!caps.simctl) throw new Error('xcrun simctl not available');
+    if (action === 'launch' && caps.wdaReachable) {
+      const res = await this.sendInput(udid, { type: 'launchApp', bundleId });
+      return res;
+    }
+    if (action === 'uninstall' && this.tools.ideviceinstaller) {
+      const { stdout } = await runExec(this.tools.ideviceinstaller, ['-u', udid, '-U', bundleId], { timeout: 20000 });
+      return { output: stdout.trim() || 'Uninstalled' };
+    }
+    if (!caps.simctl) {
+      throw new Error(`iOS app action "${action}" on physical iPhone requires WebDriverAgent (launch) or ideviceinstaller (uninstall).`);
+    }
     if (action === 'launch') {
       const { stdout } = await runExec(this.tools.xcrun, ['simctl', 'launch', udid, bundleId]);
       return { output: stdout.trim() };
@@ -339,8 +603,29 @@ export class IosProvider {
   }
 
   spawnLogs(udid, onLine, onError, onClose) {
+    // 1. Physical iPhone via idevicesyslog
+    if (this.tools.idevicesyslog) {
+      const child = spawnProcess(this.tools.idevicesyslog, ['-u', udid]);
+      let buffer = '';
+      child.stdout.on('data', (chunk) => {
+        buffer += chunk.toString('utf8');
+        const lines = buffer.split(/\r?\n/);
+        buffer = lines.pop() ?? '';
+        for (const line of lines) {
+          if (line.trim()) onLine(parseIdeviceSyslogLine(line));
+        }
+      });
+      child.stderr.on('data', (chunk) => {
+        const msg = chunk.toString('utf8').trim();
+        if (msg) onError(msg);
+      });
+      child.on('close', (code) => onClose(code));
+      return child;
+    }
+
+    // 2. Simulator via xcrun simctl spawn log stream
     if (!this.tools.xcrun) {
-      onError('xcrun not available for iOS log streaming');
+      onError('iOS log streaming requires `libimobiledevice` (`idevicesyslog`) for physical iPhone or full Xcode (`xcrun simctl`) for Simulator.');
       onClose(1);
       return null;
     }

@@ -10,6 +10,7 @@ import {
 } from '../utils/exec.js';
 import {
   parseAdbDevices,
+  parseBluetoothDumpsys,
   parseLogcatLine,
   parseLsOutput,
   parsePackages,
@@ -25,8 +26,12 @@ function escapeAdbInputText(text) {
 }
 
 export class AndroidProvider {
-  constructor(tools) {
+  constructor(tools, options = {}) {
     this.tools = tools;
+    this.recordingsDir = options.recordingsDir || path.join(os.tmpdir(), 'autolab-recordings');
+    this.scrcpySessions = new Map();
+    this.recordingSessions = new Map();
+    this._avdCache = { at: 0, list: [] };
   }
 
   getCapabilities() {
@@ -34,7 +39,9 @@ export class AndroidProvider {
       adb: Boolean(this.tools.adb),
       adbPath: this.tools.adb,
       emulator: Boolean(this.tools.emulator),
-      emulatorPath: this.tools.emulator
+      emulatorPath: this.tools.emulator,
+      scrcpy: Boolean(this.tools.scrcpy),
+      scrcpyPath: this.tools.scrcpy
     };
   }
 
@@ -47,13 +54,19 @@ export class AndroidProvider {
 
   async listAvds() {
     if (!this.tools.emulator) return [];
+    if (Date.now() - this._avdCache.at < 30000) {
+      return this._avdCache.list;
+    }
     try {
-      const { stdout } = await runExec(this.tools.emulator, ['-list-avds'], { timeout: 6000 });
-      return stdout
+      const { stdout } = await runExec(this.tools.emulator, ['-list-avds'], { timeout: 2500 });
+      const list = stdout
         .split(/\r?\n/)
         .map((s) => s.trim())
         .filter(Boolean);
+      this._avdCache = { at: Date.now(), list };
+      return list;
     } catch {
+      this._avdCache = { at: Date.now(), list: [] };
       return [];
     }
   }
@@ -69,13 +82,14 @@ export class AndroidProvider {
       }
     };
 
-    const [model, manufacturer, androidVersion, sdkVersion, abi, wmSize, batteryRaw, ipRaw, avdNameRaw] =
+    const [model, manufacturer, androidVersion, sdkVersion, abi, buildNumber, wmSize, batteryRaw, ipRaw, avdNameRaw] =
       await Promise.all([
         safeShell(['getprop', 'ro.product.model']),
         safeShell(['getprop', 'ro.product.manufacturer']),
         safeShell(['getprop', 'ro.build.version.release']),
         safeShell(['getprop', 'ro.build.version.sdk']),
         safeShell(['getprop', 'ro.product.cpu.abi']),
+        safeShell(['getprop', 'ro.build.display.id']),
         safeShell(['wm', 'size']),
         safeShell(['dumpsys', 'battery']),
         safeShell(['ip', '-f', 'inet', 'addr', 'show', 'wlan0']),
@@ -104,6 +118,7 @@ export class AndroidProvider {
       osVersion: androidVersion ? `Android ${androidVersion}` : undefined,
       sdkVersion: sdkVersion || undefined,
       abi: abi || undefined,
+      buildNumber: buildNumber || undefined,
       resolution,
       batteryLevel,
       batteryCharging,
@@ -134,9 +149,22 @@ export class AndroidProvider {
               serial: d.serial,
               platform: 'android',
               kind: d.kind,
+              connectionType: d.kind,
               name: displayName,
               status: online ? 'online' : d.adbState === 'unauthorized' ? 'unauthorized' : 'offline',
               state: d.adbState,
+              scrcpyRunning: this.scrcpySessions.has(d.serial),
+              recordingActive: this.recordingSessions.has(d.serial),
+              capabilities: {
+                mirroring: online,
+                scrcpy: Boolean(this.tools.scrcpy) && online,
+                recording: online,
+                touch: online,
+                files: online,
+                apps: online,
+                logcat: online,
+                uiInspector: online
+              },
               ...props
             };
           })
@@ -148,6 +176,7 @@ export class AndroidProvider {
           serial: 'adb-error',
           platform: 'android',
           kind: 'error',
+          connectionType: 'error',
           name: 'ADB Daemon Unavailable',
           status: 'error',
           state: err.message
@@ -164,6 +193,7 @@ export class AndroidProvider {
         avdName: avd,
         platform: 'android',
         kind: 'emulator',
+        connectionType: 'emulator',
         name: avd.replace(/_/g, ' '),
         status: 'offline',
         state: 'stopped'
@@ -489,5 +519,140 @@ export class AndroidProvider {
 
     child.on('close', (code) => onClose(code));
     return child;
+  }
+
+  async getBluetoothStatus(serial) {
+    const adb = this.requireAdb();
+    const [{ stdout: dumpOut }, { stdout: settingOut }] = await Promise.all([
+      runExec(adb, ['-s', serial, 'shell', 'dumpsys', 'bluetooth_manager'], { timeout: 8000 }).catch(() => ({ stdout: '' })),
+      runExec(adb, ['-s', serial, 'shell', 'settings', 'get', 'global', 'bluetooth_on'], { timeout: 4000 }).catch(() => ({ stdout: '' }))
+    ]);
+    const parsed = parseBluetoothDumpsys(dumpOut);
+    if (settingOut.trim() === '1' && !parsed.enabled) {
+      parsed.enabled = true;
+    }
+    return parsed;
+  }
+
+  async startScrcpy(serial, options = {}) {
+    if (!this.tools.scrcpy) {
+      throw new Error('scrcpy is not installed. Install it via `brew install scrcpy` or use built-in ADB frame streaming.');
+    }
+    if (this.scrcpySessions.has(serial)) {
+      return { running: true, serial, pid: this.scrcpySessions.get(serial).pid };
+    }
+    const args = ['-s', serial, '--window-title', `AutoLab HU - ${serial}`];
+    if (options.maxSize) args.push('--max-size', String(options.maxSize));
+    if (options.bitRate) args.push('--video-bit-rate', String(options.bitRate));
+    if (options.maxFps) args.push('--max-fps', String(options.maxFps));
+
+    const child = spawnProcess(this.tools.scrcpy, args, { detached: false });
+    this.scrcpySessions.set(serial, child);
+    child.on('exit', () => {
+      this.scrcpySessions.delete(serial);
+    });
+    return { running: true, serial, pid: child.pid, args };
+  }
+
+  async stopScrcpy(serial) {
+    const child = this.scrcpySessions.get(serial);
+    if (child && !child.killed) {
+      child.kill('SIGTERM');
+    }
+    this.scrcpySessions.delete(serial);
+    return { running: false, serial };
+  }
+
+  async startRecording(serial, options = {}) {
+    if (this.recordingSessions.has(serial)) {
+      throw new Error('A screen recording is already active for this device.');
+    }
+    fs.mkdirSync(this.recordingsDir, { recursive: true });
+    const filename = `autolab-${serial.replace(/[^a-zA-Z0-9_-]/g, '_')}-${Date.now()}.mp4`;
+    const localFile = path.join(this.recordingsDir, filename);
+
+    if (this.tools.scrcpy) {
+      const args = ['-s', serial, '--no-window', '--no-playback', '--record', localFile];
+      if (options.maxSize) args.push('--max-size', String(options.maxSize));
+      if (options.bitRate) args.push('--video-bit-rate', String(options.bitRate));
+      const child = spawnProcess(this.tools.scrcpy, args);
+      this.recordingSessions.set(serial, { mode: 'scrcpy', child, localFile, filename, startedAt: new Date().toISOString() });
+      return { recording: true, mode: 'scrcpy', filename };
+    }
+
+    const adb = this.requireAdb();
+    const remoteFile = `/sdcard/_autolab_rec_${Date.now()}.mp4`;
+    const args = ['-s', serial, 'shell', 'screenrecord'];
+    if (options.bitRate) {
+      const bps = String(options.bitRate).endsWith('M')
+        ? String(parseInt(options.bitRate, 10) * 1000000)
+        : String(options.bitRate);
+      args.push('--bit-rate', bps);
+    }
+    args.push(remoteFile);
+    const child = spawnProcess(adb, args);
+    this.recordingSessions.set(serial, { mode: 'adb', child, remoteFile, localFile, filename, startedAt: new Date().toISOString() });
+    return { recording: true, mode: 'adb-screenrecord', filename };
+  }
+
+  async stopRecording(serial) {
+    const rec = this.recordingSessions.get(serial);
+    if (!rec) {
+      throw new Error('No active screen recording for this device.');
+    }
+    this.recordingSessions.delete(serial);
+
+    if (rec.mode === 'adb') {
+      const adb = this.requireAdb();
+      await runExec(adb, ['-s', serial, 'shell', 'pkill -2 screenrecord || true'], { timeout: 5000 }).catch(() => {});
+      if (!rec.child.killed) {
+        rec.child.kill('SIGINT');
+      }
+      await new Promise((r) => setTimeout(r, 1200));
+      await runExec(adb, ['-s', serial, 'pull', rec.remoteFile, rec.localFile], { timeout: 30000 });
+      await runExec(adb, ['-s', serial, 'shell', `rm -f ${quotePosix(rec.remoteFile)}`], { timeout: 5000 }).catch(() => {});
+    } else {
+      if (!rec.child.killed) {
+        rec.child.kill('SIGINT');
+      }
+      await new Promise((r) => setTimeout(r, 900));
+    }
+
+    const size = fs.existsSync(rec.localFile) ? fs.statSync(rec.localFile).size : 0;
+    return { recording: false, localFile: rec.localFile, filename: rec.filename, sizeBytes: size };
+  }
+
+  async findUiNode(serial, selector = {}) {
+    const { tree } = await this.inspectUi(serial);
+    if (!tree) return null;
+    const textMatch = selector.text ? String(selector.text).toLowerCase() : null;
+    const idMatch = selector.resourceId ? String(selector.resourceId).toLowerCase() : null;
+    const descMatch = selector.contentDesc ? String(selector.contentDesc).toLowerCase() : null;
+
+    const queue = [tree];
+    while (queue.length > 0) {
+      const node = queue.shift();
+      const okText = !textMatch || (node.text || '').toLowerCase().includes(textMatch);
+      const okId = !idMatch || (node.resourceId || '').toLowerCase().includes(idMatch);
+      const okDesc = !descMatch || (node.contentDesc || '').toLowerCase().includes(descMatch);
+      if ((textMatch || idMatch || descMatch) && okText && okId && okDesc) {
+        return node;
+      }
+      if (Array.isArray(node.children)) {
+        queue.push(...node.children);
+      }
+    }
+    return null;
+  }
+
+  cleanup() {
+    for (const child of this.scrcpySessions.values()) {
+      if (child && !child.killed) child.kill('SIGTERM');
+    }
+    this.scrcpySessions.clear();
+    for (const rec of this.recordingSessions.values()) {
+      if (rec?.child && !rec.child.killed) rec.child.kill('SIGTERM');
+    }
+    this.recordingSessions.clear();
   }
 }
