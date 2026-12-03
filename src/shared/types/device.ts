@@ -120,6 +120,32 @@ export interface ScreenCaptureResult {
   byteLength: number;
 }
 
+export interface VideoFramePacket {
+  deviceId: string;
+  codec: string;
+  width: number;
+  height: number;
+  isConfig: boolean;
+  isKeyFrame: boolean;
+  timestampUs: number;
+  data: Uint8Array;
+}
+
+export interface MirrorStatusEvent {
+  deviceId: string;
+  active: boolean;
+  mode: 'scrcpy-h264' | 'stopped' | 'error';
+  width?: number;
+  height?: number;
+  message?: string;
+}
+
+export type AndroidInputPayload =
+  | { type: 'tap'; x: number; y: number }
+  | { type: 'swipe'; x1: number; y1: number; x2: number; y2: number; durationMs?: number }
+  | { type: 'key'; key: 'KEYCODE_BACK' | 'KEYCODE_HOME' | 'KEYCODE_APP_SWITCH' | 'KEYCODE_POWER' | 'KEYCODE_VOLUME_UP' | 'KEYCODE_VOLUME_DOWN' | 'KEYCODE_ENTER' | 'KEYCODE_DEL' }
+  | { type: 'text'; text: string };
+
 export interface ConnectWifiRequest {
   hostPort: string;
 }
@@ -146,10 +172,13 @@ export interface AutolabDesktopApi {
   captureScreenshot: (deviceId: string) => Promise<ScreenCaptureResult>;
   startAndroidMirror: (deviceId: string) => Promise<ActionResult>;
   stopAndroidMirror: (deviceId: string) => Promise<ActionResult>;
+  sendAndroidInput: (deviceId: string, payload: AndroidInputPayload) => Promise<ActionResult>;
   getRecentEvents: () => Promise<DeviceLifecycleEvent[]>;
   getRecentLogs: () => Promise<DiagnosticLogEntry[]>;
   clearLogs: () => Promise<void>;
   onDevicesUpdated: (cb: (devices: ManagedDevice[]) => void) => () => void;
   onDeviceEvent: (cb: (event: DeviceLifecycleEvent) => void) => () => void;
   onLogEntry: (cb: (entry: DiagnosticLogEntry) => void) => () => void;
+  onVideoFrame: (cb: (packet: VideoFramePacket) => void) => () => void;
+  onMirrorStatus: (cb: (status: MirrorStatusEvent) => void) => () => void;
 }

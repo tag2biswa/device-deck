@@ -1,6 +1,7 @@
 import type {
   ActionResult,
   AdbStatusInfo,
+  AndroidInputPayload,
   DeviceCapabilities,
   ManagedDevice
 } from '../../../shared/types/device';
@@ -198,5 +199,59 @@ export class AndroidDeviceService implements IAndroidDeviceService {
       throw new Error('ADB executable not found.');
     }
     return runBinaryBuffer(adbBin, ['-s', serial, 'exec-out', 'screencap', '-p'], 8000);
+  }
+
+  async sendInput(serial: string, payload: AndroidInputPayload): Promise<ActionResult> {
+    const adbBin = locateAdbBinary();
+    if (!adbBin) {
+      return { ok: false, message: 'ADB executable not found.' };
+    }
+
+    if (payload.type === 'tap') {
+      await runBinary(adbBin, [
+        '-s',
+        serial,
+        'shell',
+        'input',
+        'tap',
+        String(Math.round(payload.x)),
+        String(Math.round(payload.y))
+      ]);
+      return { ok: true, message: `Tap (${Math.round(payload.x)}, ${Math.round(payload.y)})` };
+    }
+
+    if (payload.type === 'swipe') {
+      const duration = Math.max(80, Math.min(3000, Math.round(payload.durationMs ?? 260)));
+      await runBinary(adbBin, [
+        '-s',
+        serial,
+        'shell',
+        'input',
+        'swipe',
+        String(Math.round(payload.x1)),
+        String(Math.round(payload.y1)),
+        String(Math.round(payload.x2)),
+        String(Math.round(payload.y2)),
+        String(duration)
+      ]);
+      return { ok: true, message: 'Swipe sent' };
+    }
+
+    if (payload.type === 'key') {
+      await runBinary(adbBin, ['-s', serial, 'shell', 'input', 'keyevent', payload.key]);
+      return { ok: true, message: `Key ${payload.key}` };
+    }
+
+    if (payload.type === 'text') {
+      const escaped = String(payload.text || '')
+        .replace(/\\/g, '\\\\')
+        .replace(/ /g, '%s')
+        .replace(/([()<>|;&$"'`*?~])/g, '\\$1');
+      if (!escaped) return { ok: true, message: 'Empty text ignored' };
+      await runBinary(adbBin, ['-s', serial, 'shell', 'input', 'text', escaped]);
+      return { ok: true, message: 'Text sent' };
+    }
+
+    return { ok: false, message: 'Unsupported input payload' };
   }
 }

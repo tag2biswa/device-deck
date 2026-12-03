@@ -11,6 +11,7 @@ import { DeviceRegistry } from '../src/main/services/device/deviceRegistry.ts';
 import { IOSDeviceService } from '../src/main/services/ios/iosDeviceService.ts';
 import { StructuredLogger } from '../src/main/services/logging/structuredLogger.ts';
 import { ScrcpyService } from '../src/main/services/scrcpy/scrcpyService.ts';
+import { ScrcpyStreamParser } from '../src/main/services/scrcpy/scrcpyStreamParser.ts';
 import type { ManagedDevice } from '../src/shared/types/device.ts';
 
 test('ADB parsers classify USB, Wi-Fi, emulator, and authorization states', () => {
@@ -118,4 +119,40 @@ test('DeviceRegistry tracks connection and disconnection events across refreshes
   const gone = await registry.refreshAll();
   assert.equal(gone.length, 0);
   assert.equal(registry.getRecentEvents()[0].kind, 'disconnected');
+});
+
+test('ScrcpyStreamParser decodes 81-byte header and split H.264 config/keyframe packets', () => {
+  const parser = new ScrcpyStreamParser();
+  const header = Buffer.alloc(81);
+  header[0] = 0x00;
+  header.write('Pixel 6a', 1, 'utf8');
+  header.write('h264', 65, 'ascii');
+  header.writeUInt32BE(0x80000000, 69);
+  header.writeUInt32BE(432, 73);
+  header.writeUInt32BE(960, 77);
+
+  const spsPayload = Buffer.from([0x00, 0x00, 0x00, 0x01, 0x67, 0x64, 0x00, 0x1f]);
+  const pkt0Meta = Buffer.alloc(12);
+  pkt0Meta.writeBigUInt64BE(0x4000000000000000n, 0);
+  pkt0Meta.writeUInt32BE(spsPayload.length, 8);
+
+  const idrPayload = Buffer.from([0x00, 0x00, 0x00, 0x01, 0x65, 0xb8, 0x4f, 0x0f]);
+  const pkt1Meta = Buffer.alloc(12);
+  pkt1Meta.writeBigUInt64BE(123456n, 0);
+  pkt1Meta.writeUInt32BE(idrPayload.length, 8);
+
+  const fullStream = Buffer.concat([header, pkt0Meta, spsPayload, pkt1Meta, idrPayload]);
+
+  // Feed in two partial chunks to verify framing resilience
+  const first = parser.push(fullStream.subarray(0, 95));
+  assert.equal(first.length, 0);
+  const second = parser.push(fullStream.subarray(95));
+  assert.equal(second.length, 2);
+  assert.equal(parser.deviceName, 'Pixel 6a');
+  assert.equal(parser.width, 432);
+  assert.equal(parser.height, 960);
+  assert.equal(second[0].isConfig, true);
+  assert.equal(second[0].isKeyFrame, false);
+  assert.equal(second[1].isConfig, false);
+  assert.equal(second[1].isKeyFrame, true);
 });
