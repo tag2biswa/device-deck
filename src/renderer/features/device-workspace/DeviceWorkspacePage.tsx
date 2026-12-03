@@ -5,15 +5,19 @@ import {
   Cpu,
   Delete,
   Home,
+  Maximize2,
+  Minimize2,
   Play,
   Power,
   RefreshCw,
+  RotateCcw,
   Send,
   ShieldAlert,
   Smartphone,
   Square,
   Volume1,
-  Volume2
+  Volume2,
+  ZoomIn
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type {
@@ -45,7 +49,12 @@ interface TouchRipple {
 function extractAvcCodecString(spsPayload: Uint8Array): string {
   for (let i = 0; i <= spsPayload.length - 8; i++) {
     const is3Byte = spsPayload[i] === 0 && spsPayload[i + 1] === 0 && spsPayload[i + 2] === 1;
-    const is4Byte = i <= spsPayload.length - 9 && spsPayload[i] === 0 && spsPayload[i + 1] === 0 && spsPayload[i + 2] === 0 && spsPayload[i + 3] === 1;
+    const is4Byte =
+      i <= spsPayload.length - 9 &&
+      spsPayload[i] === 0 &&
+      spsPayload[i + 1] === 0 &&
+      spsPayload[i + 2] === 0 &&
+      spsPayload[i + 3] === 1;
     const nalStart = is4Byte ? i + 4 : is3Byte ? i + 3 : -1;
     if (nalStart !== -1 && (spsPayload[nalStart] & 0x1f) === 7 && nalStart + 3 < spsPayload.length) {
       const p = spsPayload[nalStart + 1].toString(16).padStart(2, '0');
@@ -88,6 +97,13 @@ export function DeviceWorkspacePage({
   const [ripples, setRipples] = useState<TouchRipple[]>([]);
   const [iosMessage, setIosMessage] = useState<string | null>(null);
 
+  // Resizable layout state
+  const [splitPct, setSplitPct] = useState(55);
+  const [androidHeightPx, setAndroidHeightPx] = useState<number | null>(null); // null = Fit to panel
+  const [androidExpanded, setAndroidExpanded] = useState(false);
+
+  const splitContainerRef = useRef<HTMLDivElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const decoderRef = useRef<VideoDecoder | null>(null);
   const configNalRef = useRef<Uint8Array | null>(null);
@@ -226,6 +242,44 @@ export function DeviceWorkspacePage({
     onSelectAndroid(id);
   };
 
+  const startSplitResize = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const container = splitContainerRef.current;
+    if (!container) return;
+    const rect = container.getBoundingClientRect();
+    const onMove = (ev: MouseEvent) => {
+      const pct = ((ev.clientX - rect.left) / rect.width) * 100;
+      setSplitPct(Math.max(25, Math.min(82, pct)));
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  const startScreenResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const stageEl = stageRef.current;
+    const startY = e.clientY;
+    const initialHeight =
+      androidHeightPx ??
+      Math.max(300, Math.round((stageEl?.clientHeight ?? 480) - 36));
+
+    const onMove = (ev: PointerEvent) => {
+      const delta = ev.clientY - startY;
+      setAndroidHeightPx(Math.max(240, Math.min(1200, Math.round(initialHeight + delta))));
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
   const handleAndroidScreenshot = async () => {
     if (!androidDevice) return;
     setAndroidCaptureBusy(true);
@@ -349,28 +403,54 @@ export function DeviceWorkspacePage({
     }
   };
 
+  const screenStyle =
+    androidHeightPx !== null
+      ? { height: `${androidHeightPx}px`, width: 'auto', maxWidth: 'none' }
+      : { maxHeight: '100%', maxWidth: '100%', width: 'auto', height: 'auto' };
+
+  const bezelSizingClass =
+    androidHeightPx === null ? 'max-h-full max-w-full' : 'shrink-0';
+
   return (
     <div className="flex flex-1 flex-col overflow-hidden">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 bg-slate-900/70 px-5 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 bg-slate-900/70 px-5 py-2">
         <div>
           <h1 className="text-sm font-bold text-slate-100">Dual-Device Workspace</h1>
           <p className="text-[11px] text-slate-400">
-            Embedded Android Automotive Head Unit live display + Apple iPhone / CarPlay panel
+            Drag the center divider or device corner handle to resize the emulator view
           </p>
         </div>
-        <button
-          onClick={onRefresh}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-700"
-        >
-          <RefreshCw className="h-3.5 w-3.5" />
-          Scan Fleet
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => {
+              setSplitPct(55);
+              setAndroidHeightPx(null);
+              setAndroidExpanded(false);
+            }}
+            className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:bg-slate-700"
+            title="Reset layout to default fit"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            Reset Layout
+          </button>
+          <button
+            onClick={onRefresh}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-700"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            Scan Fleet
+          </button>
+        </div>
       </div>
 
-      <div className="grid flex-1 grid-cols-1 gap-4 overflow-y-auto p-4 lg:grid-cols-2">
+      {/* Resizable Split Container */}
+      <div ref={splitContainerRef} className="flex flex-1 min-h-0 overflow-hidden p-3 gap-0">
         {/* LEFT PANEL: ANDROID HEAD UNIT */}
-        <section className="flex flex-col overflow-hidden rounded-xl border border-slate-800 bg-slate-900/60">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900 px-4 py-2.5">
+        <section
+          style={{ width: androidExpanded ? '100%' : `${splitPct}%` }}
+          className="flex min-w-[300px] min-h-0 flex-col overflow-hidden rounded-xl border border-slate-800 bg-slate-900/60"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900 px-3.5 py-2">
             <div className="flex items-center gap-2">
               <Cpu className="h-4 w-4 text-blue-400" />
               <span className="text-xs font-bold uppercase tracking-wider text-blue-300">
@@ -394,9 +474,9 @@ export function DeviceWorkspacePage({
             </div>
           </div>
 
-          {/* Device-Specific Toolbar */}
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 bg-slate-950/60 px-4 py-2">
-            <div className="flex items-center gap-2">
+          {/* Device-Specific Toolbar + Resizer Controls */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 bg-slate-950/60 px-3.5 py-1.5">
+            <div className="flex items-center gap-1.5">
               <button
                 onClick={() => void handleToggleAndroidMirror()}
                 disabled={!androidDevice || androidDevice.connectionState !== 'online'}
@@ -418,13 +498,48 @@ export function DeviceWorkspacePage({
                 {androidCaptureBusy ? 'Capturing...' : 'Screenshot'}
               </button>
             </div>
-            <span className="font-mono text-[11px] text-slate-400">
-              {mirrorInfo ?? (capabilities?.scrcpy.available ? 'scrcpy H.264 Embedded Ready' : 'scrcpy Missing')}
-            </span>
+
+            {/* Resize / Zoom Controls */}
+            <div className="flex items-center gap-2">
+              <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-300">
+                <ZoomIn className="h-3.5 w-3.5 text-slate-400" />
+                <input
+                  type="range"
+                  min={260}
+                  max={1050}
+                  step={20}
+                  value={androidHeightPx ?? 480}
+                  onChange={(e) => setAndroidHeightPx(Number(e.target.value))}
+                  className="w-20 accent-blue-500"
+                  title="Resize device view height"
+                />
+                <span className="w-12 font-mono text-[10.5px] text-slate-400">
+                  {androidHeightPx ? `${androidHeightPx}px` : 'Fit'}
+                </span>
+              </label>
+              {androidHeightPx !== null && (
+                <button
+                  onClick={() => setAndroidHeightPx(null)}
+                  className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-[10.5px] text-slate-300 hover:bg-slate-700"
+                >
+                  Fit
+                </button>
+              )}
+              <button
+                onClick={() => setAndroidExpanded((v) => !v)}
+                className="rounded border border-slate-700 bg-slate-800 p-1 text-slate-200 hover:bg-slate-700"
+                title={androidExpanded ? 'Restore split view' : 'Expand Android panel'}
+              >
+                {androidExpanded ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+              </button>
+            </div>
           </div>
 
-          {/* Embedded Screen Visualization Area */}
-          <div className="flex flex-1 flex-col items-center justify-center bg-slate-950 p-3 min-h-[340px]">
+          {/* Embedded Screen Visualization Area (Fills full available height & supports scrolling when zoomed) */}
+          <div
+            ref={stageRef}
+            className="flex flex-1 min-h-0 flex-col items-center justify-center overflow-auto bg-slate-950 p-3"
+          >
             {!androidDevice ? (
               <div className="max-w-sm rounded-xl border border-dashed border-slate-800 p-6 text-center">
                 <Cpu className="mx-auto h-8 w-8 text-slate-600" />
@@ -445,32 +560,13 @@ export function DeviceWorkspacePage({
                 </p>
               </div>
             ) : mirrorActive ? (
-              <div
-                onPointerDown={handlePointerDown}
-                onPointerUp={handlePointerUp}
-                className="relative cursor-crosshair select-none overflow-hidden rounded-2xl border-2 border-slate-700 bg-black shadow-2xl"
-              >
-                <canvas ref={canvasRef} className="block max-h-[430px] max-w-full object-contain" />
-                {ripples.map((r) => (
-                  <span
-                    key={r.id}
-                    className="pointer-events-none absolute -ml-3 -mt-3 h-6 w-6 animate-ping rounded-full border-2 border-sky-400 bg-sky-400/25"
-                    style={{ left: `${r.xPct}%`, top: `${r.yPct}%` }}
-                  />
-                ))}
-              </div>
-            ) : androidShot ? (
-              <div className="flex flex-col items-center gap-2">
+              <div className={`relative flex ${bezelSizingClass} items-center justify-center rounded-2xl border-2 border-slate-700 bg-black p-1.5 shadow-2xl`}>
                 <div
                   onPointerDown={handlePointerDown}
                   onPointerUp={handlePointerUp}
-                  className="relative cursor-crosshair select-none overflow-hidden rounded-2xl border-2 border-slate-700 bg-black shadow-2xl"
+                  className="relative flex h-full w-full cursor-crosshair select-none items-center justify-center overflow-hidden rounded-xl"
                 >
-                  <img
-                    src={androidShot.dataUrl}
-                    alt={androidDevice.name}
-                    className="pointer-events-none block max-h-[420px] max-w-full object-contain"
-                  />
+                  <canvas ref={canvasRef} style={screenStyle} className="block object-contain" />
                   {ripples.map((r) => (
                     <span
                       key={r.id}
@@ -479,7 +575,42 @@ export function DeviceWorkspacePage({
                     />
                   ))}
                 </div>
-                <span className="font-mono text-[11px] text-slate-500">
+                {/* Bottom-Right Resize Grip Handle */}
+                <div
+                  onPointerDown={startScreenResize}
+                  title="Drag vertically to resize screen"
+                  className="absolute bottom-1 right-1 h-4 w-4 cursor-nwse-resize rounded-br-lg border-b-2 border-r-2 border-blue-400/80 hover:border-blue-300"
+                />
+              </div>
+            ) : androidShot ? (
+              <div className={`flex ${bezelSizingClass} flex-col items-center gap-1.5`}>
+                <div className={`relative flex ${bezelSizingClass} items-center justify-center rounded-2xl border-2 border-slate-700 bg-black p-1.5 shadow-2xl`}>
+                  <div
+                    onPointerDown={handlePointerDown}
+                    onPointerUp={handlePointerUp}
+                    className="relative flex cursor-crosshair select-none items-center justify-center overflow-hidden rounded-xl"
+                  >
+                    <img
+                      src={androidShot.dataUrl}
+                      alt={androidDevice.name}
+                      style={screenStyle}
+                      className="pointer-events-none block object-contain"
+                    />
+                    {ripples.map((r) => (
+                      <span
+                        key={r.id}
+                        className="pointer-events-none absolute -ml-3 -mt-3 h-6 w-6 animate-ping rounded-full border-2 border-sky-400 bg-sky-400/25"
+                        style={{ left: `${r.xPct}%`, top: `${r.yPct}%` }}
+                      />
+                    ))}
+                  </div>
+                  <div
+                    onPointerDown={startScreenResize}
+                    title="Drag vertically to resize screen"
+                    className="absolute bottom-1 right-1 h-4 w-4 cursor-nwse-resize rounded-br-lg border-b-2 border-r-2 border-blue-400/80 hover:border-blue-300"
+                  />
+                </div>
+                <span className="font-mono text-[10.5px] text-slate-500">
                   ADB Screenshot · {androidShot.byteLength.toLocaleString()} bytes · {androidShot.capturedAt.slice(11, 19)}
                 </span>
               </div>
@@ -488,20 +619,20 @@ export function DeviceWorkspacePage({
                 <Play className="mx-auto h-8 w-8 text-emerald-400" />
                 <div className="mt-2 text-sm font-semibold text-slate-200">{androidDevice.name} Ready</div>
                 <p className="mt-1 text-xs text-slate-400">
-                  Click <strong>Start Mirror</strong> to stream live H.264 video directly inside this panel with mouse &amp; touch control.
+                  Click <strong>Start Mirror</strong> to stream live H.264 video directly inside this resizable panel.
                 </p>
               </div>
             )}
 
             {androidError && (
-              <div className="mt-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+              <div className="mt-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-200">
                 {androidError}
               </div>
             )}
           </div>
 
           {/* Embedded Hardware & Text Controls */}
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 bg-slate-950/80 px-3 py-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 bg-slate-950/80 px-3 py-1.5">
             <div className="flex items-center gap-1">
               <button
                 onClick={() => void sendInput({ type: 'key', key: 'KEYCODE_BACK' })}
@@ -554,7 +685,7 @@ export function DeviceWorkspacePage({
             </div>
 
             <form
-              className="flex flex-1 items-center gap-1.5 min-w-[180px]"
+              className="flex flex-1 items-center gap-1.5 min-w-[160px]"
               onSubmit={(e) => {
                 e.preventDefault();
                 if (!textInput) return;
@@ -600,7 +731,7 @@ export function DeviceWorkspacePage({
           </div>
 
           {/* Device Info Footer */}
-          <div className="grid grid-cols-2 gap-2 border-t border-slate-800 bg-slate-900/90 px-4 py-2.5 text-xs sm:grid-cols-4">
+          <div className="grid grid-cols-2 gap-2 border-t border-slate-800 bg-slate-900/90 px-3.5 py-2 text-xs sm:grid-cols-4">
             <div>
               <div className="text-[10px] uppercase text-slate-500">Serial</div>
               <div className="truncate font-mono text-slate-200">{androidDevice?.serial ?? '—'}</div>
@@ -613,7 +744,9 @@ export function DeviceWorkspacePage({
             </div>
             <div>
               <div className="text-[10px] uppercase text-slate-500">Resolution</div>
-              <div className="truncate font-mono text-slate-200">{androidDevice?.resolution ?? '—'}</div>
+              <div className="truncate font-mono text-slate-200">
+                {mirrorInfo ? mirrorInfo.replace('Streaming ', '').replace(' H.264', '') : androidDevice?.resolution ?? '—'}
+              </div>
             </div>
             <div>
               <div className="text-[10px] uppercase text-slate-500">Transport</div>
@@ -622,110 +755,121 @@ export function DeviceWorkspacePage({
           </div>
         </section>
 
+        {/* Draggable Split Resizer */}
+        {!androidExpanded && (
+          <div
+            onMouseDown={startSplitResize}
+            title="Drag to resize Android HU & iPhone panels"
+            className="mx-1.5 w-1.5 shrink-0 cursor-col-resize rounded-full bg-slate-800 transition hover:bg-blue-500"
+          />
+        )}
+
         {/* RIGHT PANEL: IPHONE / CARPLAY */}
-        <section className="flex flex-col overflow-hidden rounded-xl border border-slate-800 bg-slate-900/60">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900 px-4 py-2.5">
-            <div className="flex items-center gap-2">
-              <Smartphone className="h-4 w-4 text-emerald-400" />
-              <span className="text-xs font-bold uppercase tracking-wider text-emerald-300">
-                iPhone / CarPlay
-              </span>
-            </div>
-            <div className="flex items-center gap-2">
-              <select
-                value={iosDevice?.id ?? ''}
-                onChange={(e) => onSelectIos(e.target.value)}
-                className="rounded-md border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-200"
-              >
-                <option value="">-- Select iPhone --</option>
-                {iosDevices.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.name} ({d.connectionState})
-                  </option>
-                ))}
-              </select>
-              <StatusPill state={iosDevice?.connectionState ?? 'offline'} label={iosDevice?.connectionState ?? 'none'} />
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 bg-slate-950/60 px-4 py-2">
-            <div className="flex items-center gap-2">
-              <button
-                disabled
-                title="Live iOS framebuffer mirroring is not supported over plain USB"
-                className="inline-flex cursor-not-allowed items-center gap-1.5 rounded-md border border-slate-800 bg-slate-900 px-2.5 py-1 text-xs font-medium text-slate-500"
-              >
-                <Play className="h-3 w-3" />
-                Start Mirror (Unsupported)
-              </button>
-              <button
-                onClick={() =>
-                  setIosMessage(
-                    iosDevice?.capabilities.screenCapture.reason ??
-                      'iPhone screenshot requires libimobiledevice (`idevicescreenshot`) and a mounted Developer Disk Image.'
-                  )
-                }
-                disabled={!iosDevice}
-                className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-40"
-              >
-                <Camera className="h-3.5 w-3.5" />
-                Screenshot
-              </button>
-            </div>
-            <span className="font-mono text-[11px] text-slate-400">
-              libimobiledevice: {capabilities?.ios.ideviceIdAvailable ? 'Detected' : 'Missing'}
-            </span>
-          </div>
-
-          <div className="flex flex-1 flex-col items-center justify-center bg-slate-950 p-4 min-h-[340px]">
-            <div className="max-w-md rounded-xl border border-slate-800 bg-slate-900/70 p-5">
-              <div className="flex items-center gap-2 text-amber-300">
-                <ShieldAlert className="h-5 w-5 shrink-0" />
-                <span className="text-sm font-semibold">
-                  {iosDevice ? `${iosDevice.name} — iOS Capability Status` : 'No iPhone Connected'}
+        {!androidExpanded && (
+          <section className="flex flex-1 min-w-[260px] min-h-0 flex-col overflow-hidden rounded-xl border border-slate-800 bg-slate-900/60">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900 px-3.5 py-2">
+              <div className="flex items-center gap-2">
+                <Smartphone className="h-4 w-4 text-emerald-400" />
+                <span className="text-xs font-bold uppercase tracking-wider text-emerald-300">
+                  iPhone / CarPlay
                 </span>
               </div>
-              <p className="mt-2 text-xs leading-relaxed text-slate-300">
-                {capabilities?.ios.limitationsSummary ??
-                  'Apple iOS restricts headless framebuffer mirroring, USB remote touch injection, and CarPlay UI automation.'}
-              </p>
-              {capabilities && capabilities.ios.missingTools.length > 0 && (
-                <div className="mt-3 rounded-lg border border-slate-800 bg-slate-950 p-3">
-                  <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                    Missing Host Prerequisites
-                  </div>
-                  <ul className="mt-1.5 space-y-1 font-mono text-[11px] text-amber-200">
-                    {capabilities.ios.missingTools.map((tool) => (
-                      <li key={tool}>• {tool}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-              {iosMessage && <div className="mt-3 text-xs text-amber-300">{iosMessage}</div>}
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-2 border-t border-slate-800 bg-slate-900/90 px-4 py-2.5 text-xs sm:grid-cols-4">
-            <div>
-              <div className="text-[10px] uppercase text-slate-500">UDID</div>
-              <div className="truncate font-mono text-slate-200">{iosDevice?.serial ?? '—'}</div>
-            </div>
-            <div>
-              <div className="text-[10px] uppercase text-slate-500">iOS Version</div>
-              <div className="truncate font-mono text-slate-200">{iosDevice?.osVersion ?? '—'}</div>
-            </div>
-            <div>
-              <div className="text-[10px] uppercase text-slate-500">Trust / Pair</div>
-              <div className="truncate font-mono text-slate-200">
-                {iosDevice ? (iosDevice.paired ? 'Trusted' : 'Unpaired') : '—'}
+              <div className="flex items-center gap-2">
+                <select
+                  value={iosDevice?.id ?? ''}
+                  onChange={(e) => onSelectIos(e.target.value)}
+                  className="rounded-md border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-200"
+                >
+                  <option value="">-- Select iPhone --</option>
+                  {iosDevices.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name} ({d.connectionState})
+                    </option>
+                  ))}
+                </select>
+                <StatusPill state={iosDevice?.connectionState ?? 'offline'} label={iosDevice?.connectionState ?? 'none'} />
               </div>
             </div>
-            <div>
-              <div className="text-[10px] uppercase text-slate-500">Transport</div>
-              <div className="truncate font-mono uppercase text-slate-200">{iosDevice?.connectionType ?? '—'}</div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 bg-slate-950/60 px-3.5 py-1.5">
+              <div className="flex items-center gap-2">
+                <button
+                  disabled
+                  title="Live iOS framebuffer mirroring is not supported over plain USB"
+                  className="inline-flex cursor-not-allowed items-center gap-1.5 rounded-md border border-slate-800 bg-slate-900 px-2.5 py-1 text-xs font-medium text-slate-500"
+                >
+                  <Play className="h-3 w-3" />
+                  Start Mirror (Unsupported)
+                </button>
+                <button
+                  onClick={() =>
+                    setIosMessage(
+                      iosDevice?.capabilities.screenCapture.reason ??
+                        'iPhone screenshot requires libimobiledevice (`idevicescreenshot`) and a mounted Developer Disk Image.'
+                    )
+                  }
+                  disabled={!iosDevice}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-40"
+                >
+                  <Camera className="h-3.5 w-3.5" />
+                  Screenshot
+                </button>
+              </div>
+              <span className="font-mono text-[11px] text-slate-400">
+                libimobiledevice: {capabilities?.ios.ideviceIdAvailable ? 'Detected' : 'Missing'}
+              </span>
             </div>
-          </div>
-        </section>
+
+            <div className="flex flex-1 min-h-0 flex-col items-center justify-center overflow-auto bg-slate-950 p-4">
+              <div className="max-w-md rounded-xl border border-slate-800 bg-slate-900/70 p-5">
+                <div className="flex items-center gap-2 text-amber-300">
+                  <ShieldAlert className="h-5 w-5 shrink-0" />
+                  <span className="text-sm font-semibold">
+                    {iosDevice ? `${iosDevice.name} — iOS Capability Status` : 'No iPhone Connected'}
+                  </span>
+                </div>
+                <p className="mt-2 text-xs leading-relaxed text-slate-300">
+                  {capabilities?.ios.limitationsSummary ??
+                    'Apple iOS restricts headless framebuffer mirroring, USB remote touch injection, and CarPlay UI automation.'}
+                </p>
+                {capabilities && capabilities.ios.missingTools.length > 0 && (
+                  <div className="mt-3 rounded-lg border border-slate-800 bg-slate-950 p-3">
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                      Missing Host Prerequisites
+                    </div>
+                    <ul className="mt-1.5 space-y-1 font-mono text-[11px] text-amber-200">
+                      {capabilities.ios.missingTools.map((tool) => (
+                        <li key={tool}>• {tool}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                {iosMessage && <div className="mt-3 text-xs text-amber-300">{iosMessage}</div>}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 border-t border-slate-800 bg-slate-900/90 px-3.5 py-2 text-xs sm:grid-cols-4">
+              <div>
+                <div className="text-[10px] uppercase text-slate-500">UDID</div>
+                <div className="truncate font-mono text-slate-200">{iosDevice?.serial ?? '—'}</div>
+              </div>
+              <div>
+                <div className="text-[10px] uppercase text-slate-500">iOS Version</div>
+                <div className="truncate font-mono text-slate-200">{iosDevice?.osVersion ?? '—'}</div>
+              </div>
+              <div>
+                <div className="text-[10px] uppercase text-slate-500">Trust / Pair</div>
+                <div className="truncate font-mono text-slate-200">
+                  {iosDevice ? (iosDevice.paired ? 'Trusted' : 'Unpaired') : '—'}
+                </div>
+              </div>
+              <div>
+                <div className="text-[10px] uppercase text-slate-500">Transport</div>
+                <div className="truncate font-mono uppercase text-slate-200">{iosDevice?.connectionType ?? '—'}</div>
+              </div>
+            </div>
+          </section>
+        )}
       </div>
     </div>
   );
