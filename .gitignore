@@ -5,5 +5,6 @@ data/
 artifacts/
 *.sqlite
 *.db
+*.log
 .DS_Store
 .env
