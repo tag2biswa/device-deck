@@ -2,13 +2,16 @@ import { BrowserWindow, app } from 'electron';
 import path from 'node:path';
 import type { DeviceRegistry } from '../services/device/deviceRegistry';
 import type { StructuredLogger } from '../services/logging/structuredLogger';
+import type { ScrcpyService } from '../services/scrcpy/scrcpyService';
 
 export class AppLifecycle {
   private readonly registry: DeviceRegistry;
+  private readonly scrcpy: ScrcpyService;
   private readonly logger: StructuredLogger;
 
-  constructor(registry: DeviceRegistry, logger: StructuredLogger) {
+  constructor(registry: DeviceRegistry, scrcpy: ScrcpyService, logger: StructuredLogger) {
     this.registry = registry;
+    this.scrcpy = scrcpy;
     this.logger = logger;
   }
 
@@ -63,6 +66,7 @@ export class AppLifecycle {
 
     app.on('will-quit', () => {
       this.registry.stopMonitoring();
+      this.scrcpy.cleanupAll();
       this.logger.appendSystemLog('I', 'AppLifecycle', 'AutoLab Workbench shutting down');
     });
   }

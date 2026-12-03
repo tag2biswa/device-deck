@@ -39,7 +39,7 @@
 | Build Tools | Installed | `25.0.2` through `36.1.0` |
 | SDK Platforms | Installed | `android-25` through `android-37.0` |
 | Android Emulator | Binary Present | `$HOME/Library/Android/sdk/emulator/emulator` (0 AVDs currently created) |
-| `scrcpy` | **Missing** | Not installed on `PATH` or Homebrew (`brew install scrcpy`) |
+| `scrcpy` | **Installed** | `scrcpy 5.0.1` at `/usr/local/bin/scrcpy` (-> `/usr/local/opt/scrcpy-v5.0.1/scrcpy`) |
 
 ### Observed USB Access & Connected Hardware
 - **USB Bus**: Real Android hardware attached over USB (`Pixel 6a`, serial `31121JEGR09028`, `product:bluejay`, `model:Pixel_6a`, Android `17`, build `CP3A.261005.002.A1`, `1080x2400`).

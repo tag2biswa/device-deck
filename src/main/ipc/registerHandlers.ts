@@ -4,13 +4,15 @@ import type { ConnectWifiRequest } from '../../shared/types/device';
 import type { AndroidDeviceService } from '../services/android/androidDeviceService';
 import type { DeviceRegistry } from '../services/device/deviceRegistry';
 import type { StructuredLogger } from '../services/logging/structuredLogger';
+import type { ScrcpyService } from '../services/scrcpy/scrcpyService';
 
 export function registerIpcHandlers(deps: {
   registry: DeviceRegistry;
   android: AndroidDeviceService;
+  scrcpy: ScrcpyService;
   logger: StructuredLogger;
 }): void {
-  const { registry, android, logger } = deps;
+  const { registry, android, scrcpy, logger } = deps;
 
   ipcMain.handle(IPC_CHANNELS.GET_CAPABILITIES, () => registry.getEnvironmentCapabilities());
   ipcMain.handle(IPC_CHANNELS.LIST_DEVICES, () => registry.getDevices());
@@ -33,6 +35,22 @@ export function registerIpcHandlers(deps: {
   ipcMain.handle(IPC_CHANNELS.CAPTURE_SCREENSHOT, (_event, deviceId: string) =>
     registry.captureScreenshot(deviceId)
   );
+
+  ipcMain.handle(IPC_CHANNELS.START_ANDROID_MIRROR, (_event, deviceId: string) => {
+    const dev = registry.getDeviceById(deviceId);
+    if (!dev || dev.platform !== 'android') {
+      return { ok: false, message: 'Android device not found.' };
+    }
+    return scrcpy.startMirror(dev.serial);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.STOP_ANDROID_MIRROR, (_event, deviceId: string) => {
+    const dev = registry.getDeviceById(deviceId);
+    if (!dev || dev.platform !== 'android') {
+      return { ok: false, message: 'Android device not found.' };
+    }
+    return scrcpy.stopMirror(dev.serial);
+  });
 
   ipcMain.handle(IPC_CHANNELS.GET_RECENT_EVENTS, () => registry.getRecentEvents(100));
   ipcMain.handle(IPC_CHANNELS.GET_RECENT_LOGS, () => logger.getRecentLogs(300));

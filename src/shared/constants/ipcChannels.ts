@@ -5,6 +5,8 @@ export const IPC_CHANNELS = {
   CONNECT_ANDROID_WIFI: 'autolab:connect-android-wifi',
   DISCONNECT_ANDROID_WIFI: 'autolab:disconnect-android-wifi',
   CAPTURE_SCREENSHOT: 'autolab:capture-screenshot',
+  START_ANDROID_MIRROR: 'autolab:start-android-mirror',
+  STOP_ANDROID_MIRROR: 'autolab:stop-android-mirror',
   GET_RECENT_EVENTS: 'autolab:get-recent-events',
   GET_RECENT_LOGS: 'autolab:get-recent-logs',
   CLEAR_LOGS: 'autolab:clear-logs',

@@ -9,10 +9,10 @@ import { ScrcpyService } from './services/scrcpy/scrcpyService';
 const logger = new StructuredLogger(1000);
 const android = new AndroidDeviceService(logger);
 const ios = new IOSDeviceService();
-const scrcpy = new ScrcpyService();
+const scrcpy = new ScrcpyService(logger);
 const registry = new DeviceRegistry({ android, ios, scrcpy, logger });
 
-registerIpcHandlers({ registry, android, logger });
+registerIpcHandlers({ registry, android, scrcpy, logger });
 
-const lifecycle = new AppLifecycle(registry, logger);
+const lifecycle = new AppLifecycle(registry, scrcpy, logger);
 lifecycle.init();

@@ -144,6 +144,8 @@ export interface AutolabDesktopApi {
   connectAndroidWifi: (req: ConnectWifiRequest) => Promise<ActionResult>;
   disconnectAndroidWifi: (hostPort: string) => Promise<ActionResult>;
   captureScreenshot: (deviceId: string) => Promise<ScreenCaptureResult>;
+  startAndroidMirror: (deviceId: string) => Promise<ActionResult>;
+  stopAndroidMirror: (deviceId: string) => Promise<ActionResult>;
   getRecentEvents: () => Promise<DeviceLifecycleEvent[]>;
   getRecentLogs: () => Promise<DiagnosticLogEntry[]>;
   clearLogs: () => Promise<void>;

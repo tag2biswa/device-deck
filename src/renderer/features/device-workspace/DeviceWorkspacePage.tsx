@@ -47,7 +47,7 @@ export function DeviceWorkspacePage({
     }
   };
 
-  const handleToggleAndroidMirror = () => {
+  const handleToggleAndroidMirror = async () => {
     if (!androidDevice) return;
     if (!capabilities?.scrcpy.available) {
       setAndroidError(
@@ -55,7 +55,23 @@ export function DeviceWorkspacePage({
       );
       return;
     }
-    setAndroidMirrorRequested((prev) => !prev);
+    setAndroidError(null);
+    const api = getAutolabApi();
+    try {
+      if (!androidMirrorRequested) {
+        const res = await api.startAndroidMirror(androidDevice.id);
+        if (!res.ok) {
+          setAndroidError(res.message);
+          return;
+        }
+        setAndroidMirrorRequested(true);
+      } else {
+        await api.stopAndroidMirror(androidDevice.id);
+        setAndroidMirrorRequested(false);
+      }
+    } catch (err) {
+      setAndroidError(err instanceof Error ? err.message : 'Failed to toggle scrcpy mirror');
+    }
   };
 
   return (
@@ -107,7 +123,7 @@ export function DeviceWorkspacePage({
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 bg-slate-950/60 px-4 py-2">
             <div className="flex items-center gap-2">
               <button
-                onClick={handleToggleAndroidMirror}
+                onClick={() => void handleToggleAndroidMirror()}
                 disabled={!androidDevice || androidDevice.connectionState !== 'online'}
                 className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-40"
               >
