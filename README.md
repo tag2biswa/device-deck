@@ -1,69 +1,54 @@
 # AutoLab Workbench
 
-**Automotive Dual-Device Automation & Debugging Workbench** for **Android Automotive / IVI Head Units** and **Apple iPhone / CarPlay** testing — built with Electron, React, TypeScript, Node.js, and SQLite (`node:sqlite`).
+**Automotive Dual-Device Automation & Debugging Workbench** for **Android Automotive / IVI Head Units** and **Apple iPhone / CarPlay** testing.
 
 > **One screen. Two devices. One automation workflow.**
 
 ---
 
-## Key Capabilities
+## Phase 1 Foundation Features
 
-- **9 Integrated Engineering Sections**:
-  1. **Dashboard** — Bench pair health, host toolchain readiness (`adb`, `scrcpy`, `libimobiledevice`, `xcrun`, WebDriverAgent), and recent test runs.
-  2. **Device Workspace** — Side-by-side resizable & swappable **Android Head Unit** + **iPhone / CarPlay** cockpit with independent screen scaling, full-screen view, PNG screenshots, MP4 screen recording (`scrcpy` or `adb screenrecord`), native `scrcpy` launch, touch/swipe/text/key/URL controls, and UI hierarchy overlay.
-  3. **Device Manager** — USB & ADB-over-Wi-Fi connection/pairing, Android AVD management, physical iPhone trust/pairing diagnostics (`idevicepair`), and an explicitly isolated **Simulated Lab Mode** for offline UI/workflow work.
-  4. **File Explorer** — Directory navigation, drag-and-drop push, 1-click pull, image/text preview, folder creation, rename, delete, transfer progress, and SQLite-backed transfer history.
-  5. **Application Manager** — Installed app listing (User/System), APK/IPA/`.app` drag-and-drop install, launch, force-stop, clear data, pull APK, package info, and uninstall.
-  6. **Logcat & Diagnostics** — Live Android Logcat and iOS Syslog (`idevicesyslog` / `simctl`), regex/PID/tag/level/timestamp filters, automotive presets (Android Automotive, Car Service, Bluetooth, Audio, Media, Projection/CarPlay/AA, ANR, Crash, Native), custom SQLite-saved filters, unified bench events, Android debug toggles, and TXT/JSON/CSV export.
-  7. **Automation Studio** — Visual block builder with sequential, parallel, and conditional steps, retries, timeouts, assertions, parameter interpolation, built-in **HU <-> iPhone Bluetooth Pairing** workflow, and interactive **Manual Intervention Gates** for OS-restricted iOS actions.
-  8. **Test Execution History** — SQLite-backed run records with step timeline, captured screenshots, correlated logs, and self-contained **HTML** & **JSON** report export.
-  9. **Settings** — Custom binary paths, `scrcpy` bitrate/size defaults, timeouts, WebDriverAgent/Appium XCTest endpoints, and Simulated Lab Mode switch.
+- **Electron + React + TypeScript + Tailwind CSS Desktop Architecture**:
+  - **Main Process (`src/main/`)**: Async ADB/iOS/scrcpy execution, `DeviceRegistry` connection/disconnection monitoring, and structured logging.
+  - **Preload Bridge (`src/preload/`)**: `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, strictly typed `window.autolab` IPC bridge.
+  - **Renderer (`src/renderer/`)**: UI-only React 19 + Tailwind CSS v4 workbench with 9 navigation sections (`Dashboard`, `Device Workspace`, `Device Manager`, `File Explorer` [P2], `Application Manager` [P2], `Logcat & Diagnostics`, `Automation Studio` [P5], `Test Reports` [P6], `Settings`).
+- **Android Connectivity Foundation**: Dynamic `adb` discovery (no hardcoded paths), `adb version` check, USB & Wi-Fi device discovery (`serial`, `model`, `osVersion`, `sdkVersion`, `buildFingerprint`, `resolution`), Wi-Fi connect/disconnect, connection/disconnection monitoring, and on-demand real ADB PNG screenshot capture.
+- **iOS Integration Foundation**: Honest detection of `libimobiledevice` (`idevice_id`, `ideviceinfo`, `idevicepair`, `idevicescreenshot`, `idevicesyslog`) and Xcode tools (`xcrun`, `simctl`, `devicectl`), explicit unsupported capability reporting, and zero fake iPhone mirroring.
 
 ---
 
-## Quick Start
+## Documentation
+
+- [Environment Analysis](docs/ENVIRONMENT_ANALYSIS.md)
+- [Architecture](docs/ARCHITECTURE.md)
+- [Implementation Plan](docs/IMPLEMENTATION_PLAN.md)
+- [iOS Integration & CarPlay Feasibility Analysis](docs/IOS_INTEGRATION_ANALYSIS.md)
+
+---
+
+## Setup, Build & Run
 
 ```bash
+cd /Users/bmohanty/.gemini/antigravity/scratch/device-deck
 npm install
+npm run lint
 npm run build
 npm test
+npm start
 ```
 
-### Launch Desktop Application (Electron)
+For hot-reload development:
+
 ```bash
-npm run electron
+npm run dev
 ```
 
-### Launch Development Mode (Hot Reload)
+### Optional Workstation Tools (macOS)
+
 ```bash
-npm run dev           # Browser UI at http://127.0.0.1:5173 (backend on :4310)
-npm run electron:dev  # Electron shell connected to Vite + Node backend
+# Live Android HU mirroring & recording (Phase 2)
+brew install scrcpy
+
+# Physical iPhone USB discovery, pairing/trust, screenshots & syslog (Phase 3)
+brew install libimobiledevice usbmuxd
 ```
-
-### Launch Standalone Web Server
-```bash
-npm start             # Serves built UI + API on http://127.0.0.1:4310
-```
-
----
-
-## External Dependencies (macOS)
-
-- **Android Platform Tools (`adb`)**: Required for Android HU discovery, mirroring fallback, file transfer, APK management, UIAutomator, and Logcat.
-- **`scrcpy`** *(Recommended for low-latency Android HU mirroring & recording)*:
-  ```bash
-  brew install scrcpy
-  ```
-- **`libimobiledevice`** *(Required for physical iPhone USB discovery, pairing/trust, screenshots, app listing, and `idevicesyslog`)*:
-  ```bash
-  brew install libimobiledevice usbmuxd
-  ```
-- **Xcode / WebDriverAgent / Appium XCUITest** *(Optional for iOS Simulators & XCTest UI automation)*:
-  - Install full Xcode from the App Store and run `sudo xcode-select -s /Applications/Xcode.app/Contents/Developer` for `simctl`/`devicectl`.
-  - Configure a running WebDriverAgent / Appium endpoint in **Settings** for XCTest app launch and screenshot/tap automation.
-
----
-
-## Architecture & iOS Limitations
-
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the complete system architecture, SQLite schema, adapter interfaces, and explicit documentation of Apple iOS / CarPlay security restrictions.

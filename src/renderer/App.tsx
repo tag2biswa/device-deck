@@ -1,0 +1,240 @@
+import {
+  CarFront,
+  Columns2,
+  Cpu,
+  FileBarChart2,
+  FolderOpen,
+  LayoutDashboard,
+  Package,
+  Settings,
+  Smartphone,
+  Terminal,
+  Workflow
+} from 'lucide-react';
+import { useState } from 'react';
+import { NAV_SECTIONS } from '../shared/constants/navigation';
+import type { NavSectionId } from '../shared/types/device';
+import { Phase2Placeholder } from './components/Phase2Placeholder';
+import { StatusPill } from './components/StatusPill';
+import { DashboardPage } from './features/dashboard/DashboardPage';
+import { DeviceManagerPage } from './features/device-manager/DeviceManagerPage';
+import { DeviceWorkspacePage } from './features/device-workspace/DeviceWorkspacePage';
+import { DiagnosticsPage } from './features/logcat/DiagnosticsPage';
+import { SettingsPage } from './features/settings/SettingsPage';
+import { useAutolab } from './hooks/useAutolab';
+
+const SECTION_ICONS: Record<NavSectionId, typeof LayoutDashboard> = {
+  dashboard: LayoutDashboard,
+  workspace: Columns2,
+  devices: Smartphone,
+  files: FolderOpen,
+  apps: Package,
+  logs: Terminal,
+  automation: Workflow,
+  reports: FileBarChart2,
+  settings: Settings
+};
+
+export function App() {
+  const [activeSection, setActiveSection] = useState<NavSectionId>('dashboard');
+  const {
+    devices,
+    capabilities,
+    events,
+    logs,
+    androidDevice,
+    iosDevice,
+    setSelectedAndroidId,
+    setSelectedIosId,
+    error,
+    refreshAll,
+    clearLogs
+  } = useAutolab();
+
+  return (
+    <div className="grid h-screen grid-rows-[46px_1fr] overflow-hidden bg-slate-950 text-slate-100">
+      {/* Top Bar */}
+      <header className="drag-region flex items-center justify-between border-b border-slate-800 bg-slate-900/95 px-4 pl-20">
+        <div className="flex items-center gap-2.5">
+          <div className="grid h-7 w-7 place-items-center rounded-lg bg-gradient-to-br from-blue-600 to-cyan-500 text-white shadow">
+            <CarFront className="h-4 w-4" />
+          </div>
+          <span className="text-sm font-bold tracking-tight">AutoLab Workbench</span>
+          <span className="hidden text-xs text-slate-400 sm:inline">
+            Automotive Dual-Device Lab (Phase 1)
+          </span>
+        </div>
+
+        <div className="no-drag flex items-center gap-2">
+          <div className="flex items-center gap-1.5 rounded-full border border-slate-800 bg-slate-950 px-2.5 py-1 text-[11px]">
+            <Cpu className="h-3.5 w-3.5 text-blue-400" />
+            <span className="text-slate-300">HU:</span>
+            <StatusPill
+              state={androidDevice?.connectionState ?? 'offline'}
+              label={androidDevice ? androidDevice.name : 'None'}
+            />
+          </div>
+          <div className="flex items-center gap-1.5 rounded-full border border-slate-800 bg-slate-950 px-2.5 py-1 text-[11px]">
+            <Smartphone className="h-3.5 w-3.5 text-emerald-400" />
+            <span className="text-slate-300">iPhone:</span>
+            <StatusPill
+              state={iosDevice?.connectionState ?? 'offline'}
+              label={iosDevice ? iosDevice.name : 'None'}
+            />
+          </div>
+        </div>
+      </header>
+
+      {/* Main Layout */}
+      <div className="grid min-h-0 grid-cols-[224px_1fr]">
+        {/* Left Navigation */}
+        <aside className="flex flex-col justify-between overflow-y-auto border-r border-slate-800 bg-slate-900/70 p-2.5">
+          <nav className="space-y-1">
+            {NAV_SECTIONS.map((item) => {
+              const Icon = SECTION_ICONS[item.id];
+              const isActive = activeSection === item.id;
+              return (
+                <button
+                  key={item.id}
+                  onClick={() => setActiveSection(item.id)}
+                  className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs font-medium transition ${
+                    isActive
+                      ? 'border border-blue-500/40 bg-blue-500/15 text-blue-300'
+                      : 'border border-transparent text-slate-400 hover:bg-slate-800/70 hover:text-slate-100'
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5">
+                    <Icon className="h-4 w-4 shrink-0" />
+                    <span>{item.label}</span>
+                  </span>
+                  {item.phase === 2 && (
+                    <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[9px] font-semibold text-slate-400">
+                      P2
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className="mt-4 space-y-1.5 border-t border-slate-800 pt-3 text-[11px] text-slate-400">
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+              Adapter Readiness
+            </div>
+            <div className="flex justify-between">
+              <span>ADB</span>
+              <span className="font-mono text-slate-200">{capabilities?.adb.available ? 'OK' : 'Missing'}</span>
+            </div>
+            <div className="flex justify-between">
+              <span>scrcpy</span>
+              <span className="font-mono text-slate-200">{capabilities?.scrcpy.available ? 'OK' : 'Phase 2'}</span>
+            </div>
+            <div className="flex justify-between">
+              <span>libimobiledevice</span>
+              <span className="font-mono text-slate-200">
+                {capabilities?.ios.ideviceIdAvailable ? 'OK' : 'Missing'}
+              </span>
+            </div>
+          </div>
+        </aside>
+
+        {/* Active Page */}
+        <main className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-slate-950">
+          {error && (
+            <div className="border-b border-rose-500/40 bg-rose-500/10 px-4 py-2 text-xs text-rose-200">
+              {error}
+            </div>
+          )}
+
+          {activeSection === 'dashboard' && (
+            <DashboardPage
+              devices={devices}
+              androidDevice={androidDevice}
+              iosDevice={iosDevice}
+              capabilities={capabilities}
+              events={events}
+              onRefresh={() => void refreshAll()}
+              onNavigate={setActiveSection}
+            />
+          )}
+
+          {activeSection === 'workspace' && (
+            <DeviceWorkspacePage
+              devices={devices}
+              androidDevice={androidDevice}
+              iosDevice={iosDevice}
+              capabilities={capabilities}
+              onSelectAndroid={(id) => setSelectedAndroidId(id || null)}
+              onSelectIos={(id) => setSelectedIosId(id || null)}
+              onRefresh={() => void refreshAll()}
+            />
+          )}
+
+          {activeSection === 'devices' && (
+            <DeviceManagerPage devices={devices} onRefresh={() => void refreshAll()} />
+          )}
+
+          {activeSection === 'files' && (
+            <Phase2Placeholder
+              title="File Explorer"
+              phaseLabel="Scheduled for Phase 2"
+              description="Graphical Android Head Unit directory browser, drag-and-drop push/pull transfers, and transfer history."
+              plannedItems={[
+                'Browse /sdcard and /data/local/tmp over ADB',
+                'Drag-and-drop push & 1-click pull with progress',
+                'iOS sandboxed app Documents inspection (ifuse/AFC)'
+              ]}
+            />
+          )}
+
+          {activeSection === 'apps' && (
+            <Phase2Placeholder
+              title="Application Manager"
+              phaseLabel="Scheduled for Phase 2"
+              description="Install, update, launch, force-stop, clear data, extract APKs, and manage automotive packages."
+              plannedItems={[
+                'User & System APK listing with version metadata',
+                'APK drag-and-drop install & update',
+                'iOS app listing via ideviceinstaller / devicectl'
+              ]}
+            />
+          )}
+
+          {activeSection === 'logs' && (
+            <DiagnosticsPage logs={logs} onClearLogs={() => void clearLogs()} />
+          )}
+
+          {activeSection === 'automation' && (
+            <Phase2Placeholder
+              title="Automation Studio"
+              phaseLabel="Scheduled for Phase 5"
+              description="Visual cross-device workflow builder with sequential/parallel steps, assertions, retries, and manual iOS gates."
+              plannedItems={[
+                'Android HU + iPhone Bluetooth pairing scenario',
+                'ADB tap, swipe, shell, and UIAutomator wait steps',
+                'Manual intervention gate for OS-restricted iOS prompts'
+              ]}
+            />
+          )}
+
+          {activeSection === 'reports' && (
+            <Phase2Placeholder
+              title="Test Reports"
+              phaseLabel="Scheduled for Phase 6"
+              description="SQLite-backed execution history with step-by-step screenshots, correlated logs, and HTML/JSON export."
+              plannedItems={[
+                'SQLite persistence for test runs and step artifacts',
+                'Correlated Android & iPhone timestamps',
+                'Self-contained HTML & JSON report export'
+              ]}
+            />
+          )}
+
+          {activeSection === 'settings' && (
+            <SettingsPage capabilities={capabilities} onRefresh={() => void refreshAll()} />
+          )}
+        </main>
+      </div>
+    </div>
+  );
+}
