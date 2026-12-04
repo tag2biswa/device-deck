@@ -64,7 +64,7 @@ export function App() {
           </div>
           <span className="text-sm font-bold tracking-tight">AutoLab Workbench</span>
           <span className="hidden text-xs text-slate-400 sm:inline">
-            Automotive Dual-Device Lab (Phase 2)
+            Automotive Dual-Device Lab (Phase 3 Diagnostics)
           </span>
         </div>
 

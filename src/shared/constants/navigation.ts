@@ -13,7 +13,12 @@ export const NAV_SECTIONS: NavSectionMeta[] = [
   { id: 'devices', label: 'Device Manager', phase: 1, description: 'USB & Wi-Fi discovery, server & reconnect controls' },
   { id: 'files', label: 'File Explorer', phase: 2, description: 'Dual-panel local & Android HU file browser' },
   { id: 'apps', label: 'Application Manager', phase: 2, description: 'APK / split APK install, launch, extract & uninstall' },
-  { id: 'logs', label: 'Logcat & Diagnostics', phase: 2, description: 'Live Logcat, device diagnostics & ADB console' },
+  {
+    id: 'logs',
+    label: 'Logcat & Diagnostics',
+    phase: 2,
+    description: 'Live Log Analyzer, Automotive Events, Timeline, Crashes, Sessions & Comparison'
+  },
   { id: 'automation', label: 'Automation Studio', phase: 2, description: 'Planned in Phase 5 — Cross-device workflows' },
   { id: 'reports', label: 'Test Reports', phase: 2, description: 'Planned in Phase 6 — HTML/JSON artifact reports' },
   { id: 'settings', label: 'Settings', phase: 1, description: 'Toolchain status & environment configuration' }

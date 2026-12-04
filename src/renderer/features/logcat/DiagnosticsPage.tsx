@@ -1,23 +1,40 @@
 import {
   Activity,
+  AlertOctagon,
+  Clock,
   Copy,
   Download,
-  Pause,
-  Play,
+  FileDiff,
+  FolderArchive,
+  Radio,
   RefreshCw,
-  Save,
+  Sliders,
   Terminal,
   Trash2
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   AndroidDiagnosticsSnapshot,
   DiagnosticLogEntry,
-  DiagnosticLogLevel,
   ManagedDevice,
   ShellCommandResult
 } from '../../../shared/types/device';
+import type {
+  CrashAnrRecord,
+  DetectedDiagnosticEvent,
+  DiagnosticSessionSummary,
+  DiagnosticSettingsConfig,
+  EventDetectionRule,
+  LogFilterConfig
+} from '../../../shared/types/diagnostics';
 import { getAutolabApi, hasAutolabBridge } from '../../services/autolabClient';
+import { CrashAnalyzerTab } from './CrashAnalyzerTab';
+import { DiagnosticSessionsTab } from './DiagnosticSessionsTab';
+import { DiagnosticSettingsTab } from './DiagnosticSettingsTab';
+import { DiagnosticTimelineTab } from './DiagnosticTimelineTab';
+import { EventExplorerTab } from './EventExplorerTab';
+import { LiveLogAnalyzerTab } from './LiveLogAnalyzerTab';
+import { LogComparisonTab } from './LogComparisonTab';
 
 interface Props {
   androidDevice: ManagedDevice | null;
@@ -25,91 +42,106 @@ interface Props {
   onClearSystemLogs: () => void;
 }
 
-interface LogPresetFilter {
-  id: string;
-  name: string;
-  query: string;
-  regex: boolean;
-  builtin?: boolean;
-}
-
-const BUILTIN_PRESETS: LogPresetFilter[] = [
-  { id: 'bluetooth', name: 'Bluetooth', query: 'Bluetooth|bt_|btif|bta_|BLE|A2DP|HFP|AVRCP', regex: true, builtin: true },
-  { id: 'car-service', name: 'Car Service', query: 'CarService|ICar|CarAudio|CarPower|CarInput', regex: true, builtin: true },
-  { id: 'automotive', name: 'Android Automotive', query: 'Car|Vehicle|Automotive|EV|HVAC', regex: true, builtin: true },
-  { id: 'audio', name: 'Audio', query: 'AudioFlinger|AudioPolicy|CarAudio|AudioTrack|audio_hw', regex: true, builtin: true },
-  { id: 'media', name: 'Media', query: 'MediaSession|MediaBrowser|MediaController|MediaCodec', regex: true, builtin: true },
-  { id: 'android-auto', name: 'Android Auto', query: 'Gearhead|AndroidAuto|GAL|CarProjection', regex: true, builtin: true },
-  { id: 'carplay', name: 'CarPlay integration', query: 'CarPlay|iAP2|Projection|CarLink', regex: true, builtin: true },
-  { id: 'gnss', name: 'GNSS / Location', query: 'Gnss|Gps|LocationManager|FusedLocation', regex: true, builtin: true },
-  { id: 'connectivity', name: 'Connectivity', query: 'ConnectivityService|WifiStateMachine|NetworkAgent|Telephony', regex: true, builtin: true },
-  { id: 'am', name: 'Activity Manager', query: 'ActivityManager|ActivityTaskManager', regex: true, builtin: true },
-  { id: 'sys-server', name: 'System Server', query: 'SystemServer|Watchdog|ServiceManager', regex: true, builtin: true },
-  { id: 'anr', name: 'ANR', query: 'ANR in|Application Not Responding|Input dispatching timed out', regex: true, builtin: true },
-  { id: 'app-crash', name: 'Application Crash', query: 'FATAL EXCEPTION|AndroidRuntime|Process:.*died', regex: true, builtin: true },
-  { id: 'native-crash', name: 'Native Crash', query: 'DEBUG\\s*:|tombstone|backtrace:|Fatal signal', regex: true, builtin: true }
-];
+type DiagnosticsSubTab =
+  | 'logcat'
+  | 'events'
+  | 'timeline'
+  | 'crashes'
+  | 'sessions'
+  | 'compare'
+  | 'settings'
+  | 'diagnostics'
+  | 'console';
 
 const DESTRUCTIVE_RE = /\b(rm|rmdir|mkfs|format|dd|reboot|wipe|pm\s+clear|uninstall)\b/i;
 
-const LEVELS: Array<'ALL' | DiagnosticLogLevel> = ['ALL', 'V', 'D', 'I', 'W', 'E', 'F'];
-
-const LEVEL_COLORS: Record<DiagnosticLogLevel, string> = {
-  V: 'text-slate-400',
-  D: 'text-sky-400',
-  I: 'text-emerald-400',
-  W: 'text-amber-300',
-  E: 'text-rose-400',
-  F: 'text-rose-500 font-bold'
+const DEFAULT_SETTINGS: DiagnosticSettingsConfig = {
+  maxMemoryLogs: 15000,
+  maxLogFileSizeMb: 50,
+  defaultBuffers: ['main', 'system', 'events', 'crash'],
+  autoDetectEvents: true,
+  autoAttachDeviceEvents: true,
+  sessionRetentionDays: 30,
+  carplayCustomTags: []
 };
 
 export function DiagnosticsPage({ androidDevice, systemLogs, onClearSystemLogs }: Props) {
-  const [subTab, setSubTab] = useState<'logcat' | 'diagnostics' | 'console'>('logcat');
+  const [subTab, setSubTab] = useState<DiagnosticsSubTab>('logcat');
+  const [banner, setBanner] = useState<string | null>(null);
 
-  // Logcat state
-  const [logMode, setLogMode] = useState<'device' | 'workbench'>('device');
+  // Live Logcat state
   const [streaming, setStreaming] = useState(false);
   const [paused, setPaused] = useState(false);
-  const [rawView, setRawView] = useState(false);
-  const [autoScroll, setAutoScroll] = useState(true);
   const [deviceLogs, setDeviceLogs] = useState<DiagnosticLogEntry[]>([]);
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [savedFilters, setSavedFilters] = useState<LogFilterConfig[]>([]);
+  const [settings, setSettings] = useState<DiagnosticSettingsConfig>(DEFAULT_SETTINGS);
 
-  const [search, setSearch] = useState('');
-  const [useRegex, setUseRegex] = useState(false);
-  const [pidFilter, setPidFilter] = useState('');
-  const [tagFilter, setTagFilter] = useState('');
-  const [timeFilter, setTimeFilter] = useState('');
-  const [levelFilter, setLevelFilter] = useState<'ALL' | DiagnosticLogLevel>('ALL');
-  const [activePresetId, setActivePresetId] = useState<string>('');
-  const [customPresets, setCustomPresets] = useState<LogPresetFilter[]>(() => {
-    try {
-      const saved = localStorage.getItem('autolab_custom_log_filters');
-      return saved ? (JSON.parse(saved) as LogPresetFilter[]) : [];
-    } catch {
-      return [];
-    }
-  });
+  // Events, Crashes, Sessions
+  const [detectedEvents, setDetectedEvents] = useState<DetectedDiagnosticEvent[]>([]);
+  const [eventRules, setEventRules] = useState<EventDetectionRule[]>([]);
+  const [crashes, setCrashes] = useState<CrashAnrRecord[]>([]);
+  const [sessions, setSessions] = useState<DiagnosticSessionSummary[]>([]);
+  const [activeSession, setActiveSession] = useState<DiagnosticSessionSummary | null>(null);
+  const [loadedSession, setLoadedSession] = useState<DiagnosticSessionSummary | null>(null);
+  const [loadedSessionLogs, setLoadedSessionLogs] = useState<DiagnosticLogEntry[]>([]);
 
-  // Diagnostics state
+  // Cross-tab navigation hooks
+  const [externalFilterRequest, setExternalFilterRequest] = useState<Partial<LogFilterConfig> | null>(null);
+  const [jumpToEntryId, setJumpToEntryId] = useState<string | null>(null);
+
+  // Phase 2 Hardware Diagnostics & ADB Console state
   const [diag, setDiag] = useState<AndroidDiagnosticsSnapshot | null>(null);
   const [loadingDiag, setLoadingDiag] = useState(false);
-
-  // Console state
   const [cmdInput, setCmdInput] = useState('getprop ro.product.model');
   const [cmdHistory, setCmdHistory] = useState<string[]>([]);
   const [historyIdx, setHistoryIdx] = useState(-1);
   const [consoleLog, setConsoleLog] = useState<Array<{ cmd: string; res: ShellCommandResult }>>([]);
   const [runningCmd, setRunningCmd] = useState(false);
   const [confirmCmd, setConfirmCmd] = useState<string | null>(null);
-  const [banner, setBanner] = useState<string | null>(null);
 
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
-  const logBoxRef = useRef<HTMLDivElement | null>(null);
-
+  const maxLogsRef = useRef(settings.maxMemoryLogs);
+  maxLogsRef.current = settings.maxMemoryLogs;
   const activeAndroidId = androidDevice?.id ?? null;
 
+  const refreshSessions = useCallback(async (query?: string) => {
+    if (!hasAutolabBridge()) return;
+    const list = await getAutolabApi().listDiagnosticSessions(query);
+    setSessions(list);
+  }, []);
+
+  const refreshCrashes = useCallback(async () => {
+    if (!hasAutolabBridge()) return;
+    const list = await getAutolabApi().listCrashRecords(loadedSession?.id);
+    setCrashes(list);
+  }, [loadedSession?.id]);
+
+  // Initial load from main process & SQLite
+  useEffect(() => {
+    if (!hasAutolabBridge()) return;
+    const api = getAutolabApi();
+
+    void Promise.all([
+      api.getLogcatSnapshot(),
+      api.listLogFilters(),
+      api.getDiagnosticSettings(),
+      api.listDetectedEvents(),
+      api.listEventRules(),
+      api.listCrashRecords(),
+      api.listDiagnosticSessions()
+    ]).then(([snap, filters, cfg, evts, rules, crList, sessList]) => {
+      setDeviceLogs(snap);
+      setSavedFilters(filters);
+      setSettings(cfg);
+      setDetectedEvents(evts);
+      setEventRules(rules);
+      setCrashes(crList);
+      setSessions(sessList);
+    });
+  }, []);
+
+  // Live IPC subscriptions
   useEffect(() => {
     if (!hasAutolabBridge()) return;
     const api = getAutolabApi();
@@ -118,8 +150,9 @@ export function DiagnosticsPage({ androidDevice, systemLogs, onClearSystemLogs }
       if (pausedRef.current) return;
       if (activeAndroidId && batch.deviceId !== activeAndroidId) return;
       setDeviceLogs((prev) => {
+        const limit = maxLogsRef.current;
         const next = [...prev, ...batch.entries];
-        return next.length > 2500 ? next.slice(-2500) : next;
+        return next.length > limit ? next.slice(-limit) : next;
       });
     });
 
@@ -129,89 +162,54 @@ export function DiagnosticsPage({ androidDevice, systemLogs, onClearSystemLogs }
       if (st.error) setBanner(st.error);
     });
 
+    const unsubEvent = api.onDiagnosticEvent((ev) => {
+      setDetectedEvents((prev) => [ev, ...prev].slice(0, 800));
+    });
+
+    const unsubCrash = api.onCrashDetected((cr) => {
+      setCrashes((prev) => {
+        const rest = prev.filter((p) => p.signature !== cr.signature);
+        return [cr, ...rest];
+      });
+    });
+
+    const unsubSess = api.onSessionUpdated((sess) => {
+      setActiveSession(sess);
+    });
+
     return () => {
       unsubBatch();
       unsubStatus();
+      unsubEvent();
+      unsubCrash();
+      unsubSess();
     };
   }, [activeAndroidId]);
 
-  useEffect(() => {
-    if (autoScroll && logBoxRef.current) {
-      logBoxRef.current.scrollTop = logBoxRef.current.scrollHeight;
+  const loadSession = async (sessionId: string) => {
+    const detail = await getAutolabApi().getDiagnosticSession(sessionId);
+    if (!detail) {
+      setBanner('Failed to load session.');
+      return;
     }
-  }, [deviceLogs, systemLogs, autoScroll]);
+    setLoadedSession(detail);
+    setLoadedSessionLogs(detail.logs);
+    setDetectedEvents(detail.events);
+    setCrashes(detail.crashes);
+    setSubTab('logcat');
+    setBanner(`Loaded session "${detail.name}" (${detail.logs.length} logs, ${detail.events.length} events).`);
+  };
 
-  const activeBuffer = logMode === 'device' ? deviceLogs : systemLogs;
-
-  const filteredLogs = useMemo(() => {
-    if (rawView) return activeBuffer;
-    let re: RegExp | null = null;
-    if (search.trim() && useRegex) {
-      try {
-        re = new RegExp(search.trim(), 'i');
-      } catch {
-        re = null;
-      }
-    }
-    const q = search.trim().toLowerCase();
-    const pidQ = pidFilter.trim();
-    const tagQ = tagFilter.trim().toLowerCase();
-    const tsQ = timeFilter.trim();
-
-    return activeBuffer.filter((entry) => {
-      if (levelFilter !== 'ALL' && entry.level !== levelFilter) return false;
-      if (pidQ && !(entry.pid ?? '').includes(pidQ)) return false;
-      if (tagQ && !entry.tag.toLowerCase().includes(tagQ)) return false;
-      if (tsQ && !entry.timestamp.includes(tsQ)) return false;
-      if (!q) return true;
-      if (re) return re.test(entry.tag) || re.test(entry.message) || re.test(entry.raw ?? '');
-      return entry.tag.toLowerCase().includes(q) || entry.message.toLowerCase().includes(q);
+  const unloadSession = () => {
+    setLoadedSession(null);
+    setLoadedSessionLogs([]);
+    void Promise.all([
+      getAutolabApi().listDetectedEvents(),
+      getAutolabApi().listCrashRecords()
+    ]).then(([evts, crList]) => {
+      setDetectedEvents(evts);
+      setCrashes(crList);
     });
-  }, [activeBuffer, rawView, levelFilter, pidFilter, tagFilter, timeFilter, search, useRegex]);
-
-  const togglePreset = (p: LogPresetFilter) => {
-    if (activePresetId === p.id) {
-      setActivePresetId('');
-      setSearch('');
-      setUseRegex(false);
-    } else {
-      setActivePresetId(p.id);
-      setSearch(p.query);
-      setUseRegex(p.regex);
-    }
-  };
-
-  const saveCustomFilter = () => {
-    const name = window.prompt('Filter preset name:');
-    if (!name?.trim()) return;
-    const next: LogPresetFilter = {
-      id: `custom-${Date.now()}`,
-      name: name.trim(),
-      query: search,
-      regex: useRegex
-    };
-    const updated = [...customPresets, next];
-    setCustomPresets(updated);
-    try {
-      localStorage.setItem('autolab_custom_log_filters', JSON.stringify(updated));
-    } catch {
-      // ignore storage failure
-    }
-    setActivePresetId(next.id);
-  };
-
-  const copySelectedOrFiltered = async () => {
-    const chosen =
-      selectedIds.size > 0 ? filteredLogs.filter((l) => selectedIds.has(l.id)) : filteredLogs.slice(-100);
-    const text = chosen.map((l) => l.raw || `${l.timestamp} ${l.level}/${l.tag}: ${l.message}`).join('\n');
-    await navigator.clipboard.writeText(text);
-    setBanner(`Copied ${chosen.length} log line(s) to clipboard.`);
-  };
-
-  const exportLogs = async () => {
-    const text = filteredLogs.map((l) => l.raw || `${l.timestamp} ${l.level}/${l.tag}: ${l.message}`).join('\n');
-    const res = await getAutolabApi().exportTextFile(`autolab-logcat-${Date.now()}.log`, text);
-    if (res.message) setBanner(res.message);
   };
 
   const refreshDiagnostics = useCallback(async () => {
@@ -263,43 +261,52 @@ export function DiagnosticsPage({ androidDevice, systemLogs, onClearSystemLogs }
     }
   };
 
-  const allPresets = [...BUILTIN_PRESETS, ...customPresets];
+  const TABS: Array<{ id: DiagnosticsSubTab; label: string; icon: typeof Terminal; badge?: number }> = [
+    { id: 'logcat', label: 'Live Log Analyzer', icon: Terminal },
+    { id: 'events', label: 'Event Explorer', icon: Radio, badge: detectedEvents.length },
+    { id: 'timeline', label: 'Timeline', icon: Clock },
+    { id: 'crashes', label: 'Crash & ANR', icon: AlertOctagon, badge: crashes.length },
+    { id: 'sessions', label: 'Sessions', icon: FolderArchive, badge: sessions.length },
+    { id: 'compare', label: 'Compare Logs', icon: FileDiff },
+    { id: 'settings', label: 'Diag Settings', icon: Sliders },
+    { id: 'diagnostics', label: 'HU Hardware', icon: Activity },
+    { id: 'console', label: 'ADB Console', icon: Terminal }
+  ];
 
   return (
     <div className="flex flex-1 flex-col overflow-hidden p-4 gap-3">
+      {/* Header & Unified Navigation Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h1 className="text-lg font-bold text-slate-100">Logcat, Diagnostics &amp; Command Console</h1>
+          <h1 className="text-lg font-bold text-slate-100">Unified Diagnostics &amp; Log Analyzer</h1>
           <p className="text-xs text-slate-400">
             Target HU: {androidDevice ? `${androidDevice.name} (${androidDevice.serial})` : 'None connected'}
+            {activeSession ? ` · Recording: ${activeSession.name}` : ''}
           </p>
         </div>
 
-        <div className="flex items-center gap-1.5">
-          <button
-            onClick={() => setSubTab('logcat')}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium ${
-              subTab === 'logcat' ? 'bg-blue-600 text-white' : 'border border-slate-700 bg-slate-800 text-slate-300'
-            }`}
-          >
-            <Terminal className="h-3.5 w-3.5" /> Live Logcat
-          </button>
-          <button
-            onClick={() => setSubTab('diagnostics')}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium ${
-              subTab === 'diagnostics' ? 'bg-blue-600 text-white' : 'border border-slate-700 bg-slate-800 text-slate-300'
-            }`}
-          >
-            <Activity className="h-3.5 w-3.5" /> Device Diagnostics
-          </button>
-          <button
-            onClick={() => setSubTab('console')}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium ${
-              subTab === 'console' ? 'bg-blue-600 text-white' : 'border border-slate-700 bg-slate-800 text-slate-300'
-            }`}
-          >
-            <Terminal className="h-3.5 w-3.5" /> ADB Console
-          </button>
+        <div className="flex flex-wrap items-center gap-1">
+          {TABS.map((t) => {
+            const Icon = t.icon;
+            const active = subTab === t.id;
+            return (
+              <button
+                key={t.id}
+                onClick={() => setSubTab(t.id)}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
+                  active
+                    ? 'bg-blue-600 text-white shadow'
+                    : 'border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                <span>{t.label}</span>
+                {t.badge !== undefined && t.badge > 0 && (
+                  <span className="rounded-full bg-slate-950/60 px-1.5 py-0.5 text-[10px]">{t.badge}</span>
+                )}
+              </button>
+            );
+          })}
         </div>
       </div>
 
@@ -312,206 +319,132 @@ export function DiagnosticsPage({ androidDevice, systemLogs, onClearSystemLogs }
         </div>
       )}
 
-      {/* SUB-TAB 1: LIVE LOGCAT */}
+      {/* 1. Live Log Analyzer */}
       {subTab === 'logcat' && (
-        <>
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex overflow-hidden rounded-lg border border-slate-700">
-              <button
-                onClick={() => setLogMode('device')}
-                className={`px-2.5 py-1 text-xs font-medium ${logMode === 'device' ? 'bg-blue-600 text-white' : 'bg-slate-900 text-slate-300'}`}
-              >
-                Android Logcat ({deviceLogs.length})
-              </button>
-              <button
-                onClick={() => setLogMode('workbench')}
-                className={`px-2.5 py-1 text-xs font-medium ${logMode === 'workbench' ? 'bg-blue-600 text-white' : 'bg-slate-900 text-slate-300'}`}
-              >
-                Workbench Events ({systemLogs.length})
-              </button>
-            </div>
-
-            {logMode === 'device' && (
-              <button
-                onClick={async () => {
-                  if (!androidDevice) return;
-                  if (streaming) await getAutolabApi().stopLogcat(androidDevice.id);
-                  else await getAutolabApi().startLogcat(androidDevice.id);
-                }}
-                disabled={!androidDevice || androidDevice.connectionState !== 'online'}
-                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold disabled:opacity-40 ${
-                  streaming ? 'bg-rose-600 text-white' : 'bg-emerald-600 text-white'
-                }`}
-              >
-                {streaming ? 'Stop Stream' : 'Start Logcat'}
-              </button>
-            )}
-
-            <button
-              onClick={() => setPaused((p) => !p)}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200"
-            >
-              {paused ? <Play className="h-3.5 w-3.5 text-emerald-400" /> : <Pause className="h-3.5 w-3.5 text-amber-300" />}
-              {paused ? 'Resume' : 'Pause'}
-            </button>
-
-            <button
-              onClick={async () => {
-                if (logMode === 'device') {
-                  setDeviceLogs([]);
-                  if (androidDevice?.connectionState === 'online') {
-                    await getAutolabApi().clearDeviceLogcat(androidDevice.id).catch(() => {});
-                  }
-                } else {
-                  onClearSystemLogs();
-                }
-              }}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200"
-            >
-              <Trash2 className="h-3.5 w-3.5" /> Clear
-            </button>
-
-            <button
-              onClick={() => void copySelectedOrFiltered()}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200"
-            >
-              <Copy className="h-3.5 w-3.5" /> Copy ({selectedIds.size || 'last 100'})
-            </button>
-
-            <button
-              onClick={() => void exportLogs()}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200"
-            >
-              <Download className="h-3.5 w-3.5" /> Export
-            </button>
-
-            <label className="ml-auto inline-flex items-center gap-1.5 text-xs text-slate-300">
-              <input type="checkbox" checked={rawView} onChange={(e) => setRawView(e.target.checked)} /> Raw
-            </label>
-            <label className="inline-flex items-center gap-1.5 text-xs text-slate-300">
-              <input type="checkbox" checked={autoScroll} onChange={(e) => setAutoScroll(e.target.checked)} /> Auto-scroll
-            </label>
-          </div>
-
-          {/* Search & Granular Filters */}
-          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-800 bg-slate-900/70 p-2.5">
-            <input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search message, tag, or regex..."
-              className="min-w-[180px] flex-1 rounded border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs"
-            />
-            <label className="inline-flex items-center gap-1 text-xs text-slate-300">
-              <input type="checkbox" checked={useRegex} onChange={(e) => setUseRegex(e.target.checked)} /> Regex
-            </label>
-            <input
-              value={pidFilter}
-              onChange={(e) => setPidFilter(e.target.value)}
-              placeholder="PID"
-              className="w-20 rounded border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-xs"
-            />
-            <input
-              value={tagFilter}
-              onChange={(e) => setTagFilter(e.target.value)}
-              placeholder="Tag / Package"
-              className="w-32 rounded border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-xs"
-            />
-            <input
-              value={timeFilter}
-              onChange={(e) => setTimeFilter(e.target.value)}
-              placeholder="Time HH:MM"
-              className="w-28 rounded border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-xs"
-            />
-            <select
-              value={levelFilter}
-              onChange={(e) => setLevelFilter(e.target.value as typeof levelFilter)}
-              className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs"
-            >
-              {LEVELS.map((l) => (
-                <option key={l} value={l}>
-                  {l === 'ALL' ? 'All Levels' : `Level ${l}`}
-                </option>
-              ))}
-            </select>
-            <button
-              onClick={saveCustomFilter}
-              className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs hover:bg-slate-700"
-            >
-              <Save className="h-3 w-3" /> Save Filter
-            </button>
-          </div>
-
-          {/* 14 Automotive Presets + Custom Filters */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            {allPresets.map((p) => (
-              <button
-                key={p.id}
-                onClick={() => togglePreset(p)}
-                className={`rounded-full border px-2.5 py-0.5 text-[11px] ${
-                  activePresetId === p.id
-                    ? 'border-blue-500 bg-blue-500/20 text-blue-200'
-                    : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
-                }`}
-              >
-                {p.name}
-              </button>
-            ))}
-          </div>
-
-          {/* Log Table */}
-          <div ref={logBoxRef} className="flex-1 overflow-y-auto rounded-xl border border-slate-800 bg-slate-950 font-mono text-[11.5px]">
-            {rawView ? (
-              <pre className="p-3 text-slate-200 whitespace-pre-wrap">
-                {filteredLogs.map((l) => l.raw || `${l.timestamp} ${l.level}/${l.tag}: ${l.message}`).join('\n')}
-              </pre>
-            ) : (
-              <table className="w-full border-collapse text-left">
-                <thead className="sticky top-0 border-b border-slate-800 bg-slate-900 text-[10.5px] uppercase text-slate-400">
-                  <tr>
-                    <th className="w-28 px-2.5 py-1.5">Time</th>
-                    <th className="w-16 px-2 py-1.5">PID</th>
-                    <th className="w-10 px-2 py-1.5">Lvl</th>
-                    <th className="w-36 px-2 py-1.5">Tag</th>
-                    <th className="px-2.5 py-1.5">Message</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-900">
-                  {filteredLogs.map((entry) => {
-                    const isError = entry.level === 'E' || entry.level === 'F' || /exception|fatal|anr/i.test(entry.message);
-                    const isSelected = selectedIds.has(entry.id);
-                    return (
-                      <tr
-                        key={entry.id}
-                        onClick={() => {
-                          setSelectedIds((prev) => {
-                            const next = new Set(prev);
-                            if (next.has(entry.id)) next.delete(entry.id);
-                            else next.add(entry.id);
-                            return next;
-                          });
-                        }}
-                        className={`cursor-pointer ${
-                          isSelected ? 'bg-blue-500/20' : isError ? 'bg-rose-500/10' : 'hover:bg-slate-900/70'
-                        }`}
-                      >
-                        <td className="px-2.5 py-1 text-slate-500">{entry.timestamp}</td>
-                        <td className="px-2 py-1 text-slate-500">{entry.pid ?? '—'}</td>
-                        <td className={`px-2 py-1 font-semibold ${LEVEL_COLORS[entry.level]}`}>{entry.level}</td>
-                        <td className="max-w-[150px] truncate px-2 py-1 text-cyan-300" title={entry.tag}>
-                          {entry.tag}
-                        </td>
-                        <td className="px-2.5 py-1 text-slate-200 break-all">{entry.message}</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            )}
-          </div>
-        </>
+        <LiveLogAnalyzerTab
+          key={`${loadedSession?.id ?? 'live'}-${externalFilterRequest?.id ?? ''}-${jumpToEntryId ?? ''}`}
+          androidDevice={androidDevice}
+          deviceLogs={deviceLogs}
+          systemLogs={systemLogs}
+          streaming={streaming}
+          paused={paused}
+          onTogglePause={() => setPaused((p) => !p)}
+          onClearDeviceLogs={() => setDeviceLogs([])}
+          onClearSystemLogs={onClearSystemLogs}
+          savedFilters={savedFilters}
+          onFiltersChanged={setSavedFilters}
+          activeSession={activeSession}
+          loadedSession={loadedSession}
+          loadedSessionLogs={loadedSessionLogs}
+          onUnloadSession={unloadSession}
+          settings={settings}
+          externalFilterRequest={externalFilterRequest}
+          jumpToEntryId={jumpToEntryId}
+          onBanner={setBanner}
+          onStartQuickSession={async () => {
+            const devId = androidDevice?.id ?? 'android:offline-bench';
+            const created = await getAutolabApi().startDiagnosticSession(
+              devId,
+              `Quick Capture ${new Date().toLocaleTimeString()}`
+            );
+            setBanner(`Recording session "${created.name}".`);
+            await refreshSessions();
+          }}
+          onPauseSession={() => void getAutolabApi().pauseDiagnosticSession()}
+          onResumeSession={() => void getAutolabApi().resumeDiagnosticSession()}
+          onStopSession={async () => {
+            await getAutolabApi().stopDiagnosticSession();
+            await refreshSessions();
+          }}
+          onAttachScreenshot={async () => {
+            if (!androidDevice) return;
+            const res = await getAutolabApi().attachSessionScreenshot(androidDevice.id);
+            setBanner(res.message);
+          }}
+        />
       )}
 
-      {/* SUB-TAB 2: DEVICE DIAGNOSTICS */}
+      {/* 2. Automotive Event Explorer */}
+      {subTab === 'events' && (
+        <EventExplorerTab
+          events={detectedEvents}
+          rules={eventRules}
+          settings={settings}
+          onRulesChanged={setEventRules}
+          onClearEvents={async () => {
+            await getAutolabApi().clearDetectedEvents();
+            setDetectedEvents([]);
+          }}
+          onApplyProfileToAnalyzer={(filter) => {
+            setExternalFilterRequest({ ...filter });
+            setSubTab('logcat');
+          }}
+          onJumpToLogEntry={(entryId) => {
+            setJumpToEntryId(entryId);
+            setSubTab('logcat');
+          }}
+          onBanner={setBanner}
+        />
+      )}
+
+      {/* 3. Diagnostic Timeline */}
+      {subTab === 'timeline' && (
+        <DiagnosticTimelineTab
+          androidDevice={androidDevice}
+          loadedSession={loadedSession}
+          activeSession={activeSession}
+          onJumpToLogEntry={(entryId) => {
+            setJumpToEntryId(entryId);
+            setSubTab('logcat');
+          }}
+          onBanner={setBanner}
+        />
+      )}
+
+      {/* 4. Crash & ANR Analyzer */}
+      {subTab === 'crashes' && (
+        <CrashAnalyzerTab
+          androidDevice={androidDevice}
+          crashes={crashes}
+          activeSession={activeSession}
+          loadedSession={loadedSession}
+          onRefreshCrashes={refreshCrashes}
+          onJumpToLogEntry={(entryId) => {
+            setJumpToEntryId(entryId);
+            setSubTab('logcat');
+          }}
+          onBanner={setBanner}
+        />
+      )}
+
+      {/* 5. Diagnostic Sessions */}
+      {subTab === 'sessions' && (
+        <DiagnosticSessionsTab
+          androidDevice={androidDevice}
+          sessions={sessions}
+          activeSession={activeSession}
+          loadedSession={loadedSession}
+          onRefreshSessions={refreshSessions}
+          onLoadSession={loadSession}
+          onUnloadSession={unloadSession}
+          onBanner={setBanner}
+        />
+      )}
+
+      {/* 6. Log Comparison */}
+      {subTab === 'compare' && <LogComparisonTab sessions={sessions} onBanner={setBanner} />}
+
+      {/* 7. Diagnostic Settings */}
+      {subTab === 'settings' && (
+        <DiagnosticSettingsTab
+          key={JSON.stringify(settings)}
+          settings={settings}
+          onUpdated={setSettings}
+          onBanner={setBanner}
+        />
+      )}
+
+      {/* 8. Device Hardware Diagnostics (Phase 2 Preserved) */}
       {subTab === 'diagnostics' && (
         <div className="flex-1 overflow-y-auto space-y-4">
           <div className="flex items-center justify-between">
@@ -565,7 +498,7 @@ export function DiagnosticsPage({ androidDevice, systemLogs, onClearSystemLogs }
         </div>
       )}
 
-      {/* SUB-TAB 3: ADB COMMAND CONSOLE */}
+      {/* 9. ADB Command Console (Phase 2 Preserved) */}
       {subTab === 'console' && (
         <div className="flex flex-1 min-h-0 flex-col gap-3">
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900/70 px-3.5 py-2 text-xs">
@@ -662,7 +595,6 @@ export function DiagnosticsPage({ androidDevice, systemLogs, onClearSystemLogs }
         </div>
       )}
 
-      {/* Destructive Command Confirmation */}
       {confirmCmd && (
         <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4">
           <div className="w-full max-w-md rounded-xl border border-amber-500/40 bg-slate-900 p-5 space-y-3">

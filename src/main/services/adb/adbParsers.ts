@@ -7,6 +7,7 @@ import type {
   DiagnosticLogLevel,
   FileEntryItem
 } from '../../../shared/types/device';
+import type { LogBufferType } from '../../../shared/types/diagnostics';
 
 export interface ParsedAdbDeviceLine {
   serial: string;
@@ -168,13 +169,30 @@ export function parsePackageVersionDumpsys(raw: string): { versionName?: string;
 
 let logSeq = 0;
 
-export function parseLogcatThreadtimeLine(line: string, deviceId: string): DiagnosticLogEntry {
+export function inferPackageFromLog(tag: string, message: string): string | undefined {
+  const procMatch =
+    message.match(/Process:\s*([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+)/) ??
+    message.match(/ANR in\s+([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+)/) ??
+    message.match(/Start proc\s+\d+:([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+)\//) ??
+    message.match(/Force stopping\s+([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+)/);
+  if (procMatch) return procMatch[1];
+  if (/^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z0-9_]+){1,}$/.test(tag)) return tag;
+  return undefined;
+}
+
+export function parseLogcatThreadtimeLine(
+  line: string,
+  deviceId: string,
+  buffer: LogBufferType = 'main'
+): DiagnosticLogEntry {
   const threadMatch = line.match(
     /^(\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d{3})\s+(\d+)\s+(\d+)\s+([VDIWEFA])\s+([^:]*?)\s*:\s?(.*)$/
   );
   if (threadMatch) {
     const rawLevel = threadMatch[4] === 'A' ? 'F' : threadMatch[4];
     const level = (['V', 'D', 'I', 'W', 'E', 'F'].includes(rawLevel) ? rawLevel : 'I') as DiagnosticLogLevel;
+    const tag = threadMatch[5].trim() || 'logcat';
+    const message = threadMatch[6];
     return {
       id: `lc-${Date.now()}-${++logSeq}`,
       timestamp: threadMatch[1],
@@ -183,8 +201,10 @@ export function parseLogcatThreadtimeLine(line: string, deviceId: string): Diagn
       pid: threadMatch[2],
       tid: threadMatch[3],
       level,
-      tag: threadMatch[5].trim() || 'logcat',
-      message: threadMatch[6],
+      tag,
+      buffer,
+      packageName: inferPackageFromLog(tag, message),
+      message,
       raw: line
     };
   }
@@ -195,6 +215,7 @@ export function parseLogcatThreadtimeLine(line: string, deviceId: string): Diagn
     deviceSource: 'android',
     level: 'I',
     tag: 'logcat',
+    buffer,
     message: line,
     raw: line
   };

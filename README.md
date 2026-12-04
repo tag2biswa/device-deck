@@ -23,10 +23,17 @@
 - **APK & Application Manager**: List User/System/All packages, on-demand version inspection, single and split APK installation (`install-multiple`), update (`-r`), launch, force-stop, confirmed clear-data/uninstall, and APK extraction.
 - **Logcat, Diagnostics & ADB Command Console**: Batched real-time `logcat -v threadtime` streaming with 14 automotive presets, regex/PID/tag/level filters, saved custom filters, raw view, export, device diagnostics snapshot, and tokenized ADB Command Console with chaining rejection and destructive command confirmation.
 
+## Phase 3: Advanced Diagnostics & Unified Log Analyzer Features
+
+- **Multi-Buffer Logcat Engine & Virtualized Analyzer**: Streams `main`, `system`, `events`, `crash`, `radio`, and `kernel` buffers with bounded memory retention, compound regex/case-sensitive/PID/TID/package/tag/priority/time filters, SQLite preset persistence, and virtualized 26px viewport rendering.
+- **Automotive Profiles & Event Detection Engine**: Profiles for Bluetooth, CarPlay (configurable OEM tags), Android Auto, Automotive Framework (`CarService`, `VHAL`, HALs, Binder, SELinux), and System Diagnostics, plus 14 built-in + custom SQLite-persisted heuristic event rules.
+- **Diagnostic Sessions, Timeline, Crash/ANR & Log Comparison**: SQLite (`node:sqlite`) + NDJSON session recording with crash recovery and portable bundle export, chronological timeline with annotations/bookmarks/jump-to-log, Java/ANR/Native/Tombstone crash analyzer, and side-by-side session/file log comparison.
+
 ---
 
 ## Documentation
 
+- [Feature Status Matrix](FEATURE_STATUS.md)
 - [Environment Analysis](docs/ENVIRONMENT_ANALYSIS.md)
 - [Architecture](docs/ARCHITECTURE.md)
 - [Implementation Plan](docs/IMPLEMENTATION_PLAN.md)
@@ -35,6 +42,10 @@
 - [ADB Setup Guide](docs/ADB_SETUP.md)
 - [scrcpy Setup Guide](docs/SCRCPY_SETUP.md)
 - [Phase 2 Test Results](docs/TEST_RESULTS.md)
+- [Phase 3 Diagnostics Architecture](docs/DIAGNOSTICS_ARCHITECTURE.md)
+- [Automotive Log Profiles & Event Rules](docs/AUTOMOTIVE_LOG_PROFILES.md)
+- [Diagnostic Session & Storage Format](docs/DIAGNOSTIC_SESSION_FORMAT.md)
+- [Phase 3 Test Results](docs/PHASE3_TEST_RESULTS.md)
 
 ---
 

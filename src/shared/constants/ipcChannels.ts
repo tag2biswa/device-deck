@@ -48,6 +48,44 @@ export const IPC_CHANNELS = {
   GET_ANDROID_DIAGNOSTICS: 'autolab:get-android-diagnostics',
   EXEC_ANDROID_SHELL: 'autolab:exec-android-shell',
 
+  // Phase 3: Advanced Diagnostics, Events, Sessions, Crashes, Timeline & Comparison
+  GET_LOGCAT_SNAPSHOT: 'autolab:get-logcat-snapshot',
+  CLEAR_MEMORY_LOGCAT: 'autolab:clear-memory-logcat',
+  LIST_LOG_FILTERS: 'autolab:list-log-filters',
+  SAVE_LOG_FILTER: 'autolab:save-log-filter',
+  DELETE_LOG_FILTER: 'autolab:delete-log-filter',
+
+  LIST_DETECTED_EVENTS: 'autolab:list-detected-events',
+  CLEAR_DETECTED_EVENTS: 'autolab:clear-detected-events',
+  LIST_EVENT_RULES: 'autolab:list-event-rules',
+  SAVE_EVENT_RULE: 'autolab:save-event-rule',
+  DELETE_EVENT_RULE: 'autolab:delete-event-rule',
+
+  START_DIAGNOSTIC_SESSION: 'autolab:start-diagnostic-session',
+  PAUSE_DIAGNOSTIC_SESSION: 'autolab:pause-diagnostic-session',
+  RESUME_DIAGNOSTIC_SESSION: 'autolab:resume-diagnostic-session',
+  STOP_DIAGNOSTIC_SESSION: 'autolab:stop-diagnostic-session',
+  LIST_DIAGNOSTIC_SESSIONS: 'autolab:list-diagnostic-sessions',
+  GET_DIAGNOSTIC_SESSION: 'autolab:get-diagnostic-session',
+  DELETE_DIAGNOSTIC_SESSION: 'autolab:delete-diagnostic-session',
+  ATTACH_SESSION_SCREENSHOT: 'autolab:attach-session-screenshot',
+  ADD_SESSION_ANNOTATION: 'autolab:add-session-annotation',
+  TOGGLE_ANNOTATION_BOOKMARK: 'autolab:toggle-annotation-bookmark',
+  EXPORT_DIAGNOSTIC_SESSION: 'autolab:export-diagnostic-session',
+  GET_DIAGNOSTIC_TIMELINE: 'autolab:get-diagnostic-timeline',
+
+  LIST_CRASH_RECORDS: 'autolab:list-crash-records',
+  IMPORT_TOMBSTONE_FILE: 'autolab:import-tombstone-file',
+  PULL_TOMBSTONES_FROM_DEVICE: 'autolab:pull-tombstones-from-device',
+  EXPORT_CRASH_RECORD: 'autolab:export-crash-record',
+
+  COMPARE_DIAGNOSTIC_SESSIONS: 'autolab:compare-diagnostic-sessions',
+  COMPARE_LOG_FILES: 'autolab:compare-log-files',
+  EXPORT_COMPARISON_REPORT: 'autolab:export-comparison-report',
+
+  GET_DIAGNOSTIC_SETTINGS: 'autolab:get-diagnostic-settings',
+  UPDATE_DIAGNOSTIC_SETTINGS: 'autolab:update-diagnostic-settings',
+
   // Workbench logs & events
   GET_RECENT_EVENTS: 'autolab:get-recent-events',
   GET_RECENT_LOGS: 'autolab:get-recent-logs',
@@ -61,5 +99,8 @@ export const IPC_CHANNELS = {
   EVENT_MIRROR_STATUS: 'autolab:event:mirror-status',
   EVENT_LOGCAT_BATCH: 'autolab:event:logcat-batch',
   EVENT_LOGCAT_STATUS: 'autolab:event:logcat-status',
-  EVENT_TRANSFER_PROGRESS: 'autolab:event:transfer-progress'
+  EVENT_TRANSFER_PROGRESS: 'autolab:event:transfer-progress',
+  EVENT_DIAGNOSTIC_EVENT: 'autolab:event:diagnostic-event',
+  EVENT_CRASH_DETECTED: 'autolab:event:crash-detected',
+  EVENT_SESSION_UPDATED: 'autolab:event:session-updated'
 } as const;

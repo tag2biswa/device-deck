@@ -15,6 +15,16 @@ import type {
   TransferProgressEvent,
   VideoFramePacket
 } from '../shared/types/device';
+import type {
+  CrashAnrRecord,
+  DetectedDiagnosticEvent,
+  DiagnosticSessionSummary,
+  DiagnosticSettingsConfig,
+  EventDetectionRule,
+  LogFilterConfig,
+  SessionComparisonResult,
+  StartLogcatOptions
+} from '../shared/types/diagnostics';
 
 function subscribe<T>(channel: string, callback: (payload: T) => void): () => void {
   const listener = (_event: Electron.IpcRendererEvent, payload: T): void => {
@@ -78,14 +88,60 @@ const api: AutolabDesktopApi = {
   extractAndroidApk: (deviceId: string, packageName: string, apkPath: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.EXTRACT_ANDROID_APK, deviceId, packageName, apkPath),
 
-  startLogcat: (deviceId: string) => ipcRenderer.invoke(IPC_CHANNELS.START_LOGCAT, deviceId),
+  startLogcat: (deviceId: string, options?: StartLogcatOptions) =>
+    ipcRenderer.invoke(IPC_CHANNELS.START_LOGCAT, deviceId, options),
   stopLogcat: (deviceId: string) => ipcRenderer.invoke(IPC_CHANNELS.STOP_LOGCAT, deviceId),
   clearDeviceLogcat: (deviceId: string) => ipcRenderer.invoke(IPC_CHANNELS.CLEAR_DEVICE_LOGCAT, deviceId),
+  getLogcatSnapshot: (deviceId?: string) => ipcRenderer.invoke(IPC_CHANNELS.GET_LOGCAT_SNAPSHOT, deviceId),
+  clearMemoryLogcat: (deviceId?: string) => ipcRenderer.invoke(IPC_CHANNELS.CLEAR_MEMORY_LOGCAT, deviceId),
   exportTextFile: (defaultName: string, content: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.EXPORT_TEXT_FILE, defaultName, content),
   getAndroidDiagnostics: (deviceId: string) => ipcRenderer.invoke(IPC_CHANNELS.GET_ANDROID_DIAGNOSTICS, deviceId),
   execAndroidShell: (deviceId: string, command: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.EXEC_ANDROID_SHELL, deviceId, command),
+
+  listLogFilters: () => ipcRenderer.invoke(IPC_CHANNELS.LIST_LOG_FILTERS),
+  saveLogFilter: (filter: LogFilterConfig) => ipcRenderer.invoke(IPC_CHANNELS.SAVE_LOG_FILTER, filter),
+  deleteLogFilter: (filterId: string) => ipcRenderer.invoke(IPC_CHANNELS.DELETE_LOG_FILTER, filterId),
+
+  listDetectedEvents: (sessionId?: string) => ipcRenderer.invoke(IPC_CHANNELS.LIST_DETECTED_EVENTS, sessionId),
+  clearDetectedEvents: () => ipcRenderer.invoke(IPC_CHANNELS.CLEAR_DETECTED_EVENTS),
+  listEventRules: () => ipcRenderer.invoke(IPC_CHANNELS.LIST_EVENT_RULES),
+  saveEventRule: (rule: EventDetectionRule) => ipcRenderer.invoke(IPC_CHANNELS.SAVE_EVENT_RULE, rule),
+  deleteEventRule: (ruleId: string) => ipcRenderer.invoke(IPC_CHANNELS.DELETE_EVENT_RULE, ruleId),
+
+  startDiagnosticSession: (deviceId: string, name: string, notes?: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.START_DIAGNOSTIC_SESSION, deviceId, name, notes),
+  pauseDiagnosticSession: () => ipcRenderer.invoke(IPC_CHANNELS.PAUSE_DIAGNOSTIC_SESSION),
+  resumeDiagnosticSession: () => ipcRenderer.invoke(IPC_CHANNELS.RESUME_DIAGNOSTIC_SESSION),
+  stopDiagnosticSession: () => ipcRenderer.invoke(IPC_CHANNELS.STOP_DIAGNOSTIC_SESSION),
+  listDiagnosticSessions: (query?: string) => ipcRenderer.invoke(IPC_CHANNELS.LIST_DIAGNOSTIC_SESSIONS, query),
+  getDiagnosticSession: (sessionId: string) => ipcRenderer.invoke(IPC_CHANNELS.GET_DIAGNOSTIC_SESSION, sessionId),
+  deleteDiagnosticSession: (sessionId: string) => ipcRenderer.invoke(IPC_CHANNELS.DELETE_DIAGNOSTIC_SESSION, sessionId),
+  attachSessionScreenshot: (deviceId: string, caption?: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.ATTACH_SESSION_SCREENSHOT, deviceId, caption),
+  addSessionAnnotation: (input) => ipcRenderer.invoke(IPC_CHANNELS.ADD_SESSION_ANNOTATION, input),
+  toggleAnnotationBookmark: (annotationId: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.TOGGLE_ANNOTATION_BOOKMARK, annotationId),
+  exportDiagnosticSession: (sessionId: string) => ipcRenderer.invoke(IPC_CHANNELS.EXPORT_DIAGNOSTIC_SESSION, sessionId),
+  getDiagnosticTimeline: (sessionId?: string) => ipcRenderer.invoke(IPC_CHANNELS.GET_DIAGNOSTIC_TIMELINE, sessionId),
+
+  listCrashRecords: (sessionId?: string) => ipcRenderer.invoke(IPC_CHANNELS.LIST_CRASH_RECORDS, sessionId),
+  importTombstoneFile: (deviceId?: string, sessionId?: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.IMPORT_TOMBSTONE_FILE, deviceId, sessionId),
+  pullTombstonesFromDevice: (deviceId: string, sessionId?: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PULL_TOMBSTONES_FROM_DEVICE, deviceId, sessionId),
+  exportCrashRecord: (crashId: string) => ipcRenderer.invoke(IPC_CHANNELS.EXPORT_CRASH_RECORD, crashId),
+
+  compareDiagnosticSessions: (baselineId: string, targetId: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.COMPARE_DIAGNOSTIC_SESSIONS, baselineId, targetId),
+  compareLogFiles: () => ipcRenderer.invoke(IPC_CHANNELS.COMPARE_LOG_FILES),
+  exportComparisonReport: (comparison: SessionComparisonResult) =>
+    ipcRenderer.invoke(IPC_CHANNELS.EXPORT_COMPARISON_REPORT, comparison),
+
+  getDiagnosticSettings: () => ipcRenderer.invoke(IPC_CHANNELS.GET_DIAGNOSTIC_SETTINGS),
+  updateDiagnosticSettings: (patch: Partial<DiagnosticSettingsConfig>) =>
+    ipcRenderer.invoke(IPC_CHANNELS.UPDATE_DIAGNOSTIC_SETTINGS, patch),
 
   getRecentEvents: () => ipcRenderer.invoke(IPC_CHANNELS.GET_RECENT_EVENTS),
   getRecentLogs: () => ipcRenderer.invoke(IPC_CHANNELS.GET_RECENT_LOGS),
@@ -98,7 +154,10 @@ const api: AutolabDesktopApi = {
   onMirrorStatus: (cb) => subscribe<MirrorStatusEvent>(IPC_CHANNELS.EVENT_MIRROR_STATUS, cb),
   onLogcatBatch: (cb) => subscribe<LogcatBatchEvent>(IPC_CHANNELS.EVENT_LOGCAT_BATCH, cb),
   onLogcatStatus: (cb) => subscribe<LogcatStatusEvent>(IPC_CHANNELS.EVENT_LOGCAT_STATUS, cb),
-  onTransferProgress: (cb) => subscribe<TransferProgressEvent>(IPC_CHANNELS.EVENT_TRANSFER_PROGRESS, cb)
+  onTransferProgress: (cb) => subscribe<TransferProgressEvent>(IPC_CHANNELS.EVENT_TRANSFER_PROGRESS, cb),
+  onDiagnosticEvent: (cb) => subscribe<DetectedDiagnosticEvent>(IPC_CHANNELS.EVENT_DIAGNOSTIC_EVENT, cb),
+  onCrashDetected: (cb) => subscribe<CrashAnrRecord>(IPC_CHANNELS.EVENT_CRASH_DETECTED, cb),
+  onSessionUpdated: (cb) => subscribe<DiagnosticSessionSummary | null>(IPC_CHANNELS.EVENT_SESSION_UPDATED, cb)
 };
 
 contextBridge.exposeInMainWorld('autolab', api);

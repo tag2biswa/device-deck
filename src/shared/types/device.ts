@@ -1,3 +1,19 @@
+import type {
+  CrashAnrRecord,
+  DetectedDiagnosticEvent,
+  DiagnosticAnnotation,
+  DiagnosticSessionDetail,
+  DiagnosticSessionSummary,
+  DiagnosticSettingsConfig,
+  DiagnosticTimelineItem,
+  EventDetectionRule,
+  LogBufferType,
+  LogFilterConfig,
+  SessionComparisonResult,
+  StartLogcatOptions,
+  TombstoneImportResult
+} from './diagnostics';
+
 export type DevicePlatform = 'android' | 'ios';
 
 export type ConnectionType = 'usb' | 'wifi' | 'emulator' | 'simulator' | 'unknown';
@@ -101,6 +117,8 @@ export interface DiagnosticLogEntry {
   tag: string;
   pid?: string;
   tid?: string;
+  buffer?: LogBufferType;
+  packageName?: string;
   raw?: string;
   message: string;
 }
@@ -306,12 +324,58 @@ export interface AutolabDesktopApi {
   appActionAndroid: (deviceId: string, packageName: string, action: AndroidAppAction) => Promise<ActionResult>;
   extractAndroidApk: (deviceId: string, packageName: string, apkPath: string) => Promise<ActionResult>;
 
-  startLogcat: (deviceId: string) => Promise<ActionResult>;
+  startLogcat: (deviceId: string, options?: StartLogcatOptions) => Promise<ActionResult>;
   stopLogcat: (deviceId: string) => Promise<ActionResult>;
   clearDeviceLogcat: (deviceId: string) => Promise<ActionResult>;
+  getLogcatSnapshot: (deviceId?: string) => Promise<DiagnosticLogEntry[]>;
+  clearMemoryLogcat: (deviceId?: string) => Promise<void>;
   exportTextFile: (defaultName: string, content: string) => Promise<ActionResult>;
   getAndroidDiagnostics: (deviceId: string) => Promise<AndroidDiagnosticsSnapshot>;
   execAndroidShell: (deviceId: string, command: string) => Promise<ShellCommandResult>;
+
+  listLogFilters: () => Promise<LogFilterConfig[]>;
+  saveLogFilter: (filter: LogFilterConfig) => Promise<LogFilterConfig[]>;
+  deleteLogFilter: (filterId: string) => Promise<LogFilterConfig[]>;
+
+  listDetectedEvents: (sessionId?: string) => Promise<DetectedDiagnosticEvent[]>;
+  clearDetectedEvents: () => Promise<void>;
+  listEventRules: () => Promise<EventDetectionRule[]>;
+  saveEventRule: (rule: EventDetectionRule) => Promise<EventDetectionRule[]>;
+  deleteEventRule: (ruleId: string) => Promise<EventDetectionRule[]>;
+
+  startDiagnosticSession: (deviceId: string, name: string, notes?: string) => Promise<DiagnosticSessionSummary>;
+  pauseDiagnosticSession: () => Promise<DiagnosticSessionSummary | null>;
+  resumeDiagnosticSession: () => Promise<DiagnosticSessionSummary | null>;
+  stopDiagnosticSession: () => Promise<DiagnosticSessionSummary | null>;
+  listDiagnosticSessions: (query?: string) => Promise<DiagnosticSessionSummary[]>;
+  getDiagnosticSession: (sessionId: string) => Promise<DiagnosticSessionDetail | null>;
+  deleteDiagnosticSession: (sessionId: string) => Promise<ActionResult>;
+  attachSessionScreenshot: (deviceId: string, caption?: string) => Promise<ActionResult>;
+  addSessionAnnotation: (input: {
+    sessionId?: string;
+    deviceId?: string;
+    title: string;
+    note: string;
+    bookmarked?: boolean;
+    linkedEventId?: string;
+    linkedLogId?: string;
+    timestamp?: string;
+  }) => Promise<DiagnosticAnnotation>;
+  toggleAnnotationBookmark: (annotationId: string) => Promise<boolean>;
+  exportDiagnosticSession: (sessionId: string) => Promise<ActionResult>;
+  getDiagnosticTimeline: (sessionId?: string) => Promise<DiagnosticTimelineItem[]>;
+
+  listCrashRecords: (sessionId?: string) => Promise<CrashAnrRecord[]>;
+  importTombstoneFile: (deviceId?: string, sessionId?: string) => Promise<TombstoneImportResult>;
+  pullTombstonesFromDevice: (deviceId: string, sessionId?: string) => Promise<TombstoneImportResult>;
+  exportCrashRecord: (crashId: string) => Promise<ActionResult>;
+
+  compareDiagnosticSessions: (baselineId: string, targetId: string) => Promise<SessionComparisonResult>;
+  compareLogFiles: () => Promise<SessionComparisonResult | null>;
+  exportComparisonReport: (comparison: SessionComparisonResult) => Promise<ActionResult>;
+
+  getDiagnosticSettings: () => Promise<DiagnosticSettingsConfig>;
+  updateDiagnosticSettings: (patch: Partial<DiagnosticSettingsConfig>) => Promise<DiagnosticSettingsConfig>;
 
   getRecentEvents: () => Promise<DeviceLifecycleEvent[]>;
   getRecentLogs: () => Promise<DiagnosticLogEntry[]>;
@@ -325,4 +389,7 @@ export interface AutolabDesktopApi {
   onLogcatBatch: (cb: (batch: LogcatBatchEvent) => void) => () => void;
   onLogcatStatus: (cb: (status: LogcatStatusEvent) => void) => () => void;
   onTransferProgress: (cb: (progress: TransferProgressEvent) => void) => () => void;
+  onDiagnosticEvent: (cb: (event: DetectedDiagnosticEvent) => void) => () => void;
+  onCrashDetected: (cb: (crash: CrashAnrRecord) => void) => () => void;
+  onSessionUpdated: (cb: (session: DiagnosticSessionSummary | null) => void) => () => void;
 }

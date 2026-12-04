@@ -2,12 +2,21 @@ import { BrowserWindow, dialog, ipcMain } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { IPC_CHANNELS } from '../../shared/constants/ipcChannels';
+import { BUILTIN_EVENT_RULES } from '../../shared/diagnostics/logProfiles';
 import type {
   AndroidAppAction,
   AndroidInputPayload,
   ConnectWifiRequest,
   ScrcpyMirrorOptions
 } from '../../shared/types/device';
+import type {
+  DiagnosticSettingsConfig,
+  EventDetectionRule,
+  LogFilterConfig,
+  SessionComparisonResult,
+  StartLogcatOptions
+} from '../../shared/types/diagnostics';
+import type { AdbService } from '../services/adb/adbService';
 import type { AndroidAppService } from '../services/android/androidAppService';
 import type { AndroidDeviceManager } from '../services/android/androidDeviceManager';
 import type { AndroidDiagnosticsService } from '../services/android/androidDiagnosticsService';
@@ -15,6 +24,11 @@ import type { AndroidFileService } from '../services/android/androidFileService'
 import type { AndroidLogcatService } from '../services/android/androidLogcatService';
 import type { AndroidScreenService } from '../services/android/androidScreenService';
 import type { DeviceRegistry } from '../services/device/deviceRegistry';
+import type { CrashAnrAnalyzer } from '../services/diagnostics/crashAnrAnalyzer';
+import type { DiagnosticSessionService } from '../services/diagnostics/diagnosticSessionService';
+import type { DiagnosticStorageService } from '../services/diagnostics/diagnosticStorageService';
+import type { EventDetectionEngine } from '../services/diagnostics/eventDetectionEngine';
+import type { SessionComparisonService } from '../services/diagnostics/sessionComparisonService';
 import type { StructuredLogger } from '../services/logging/structuredLogger';
 import type { ScrcpyService } from '../services/scrcpy/scrcpyService';
 
@@ -32,15 +46,37 @@ function resolveAndroidSerial(registry: DeviceRegistry, deviceId: string): strin
 export function registerIpcHandlers(deps: {
   registry: DeviceRegistry;
   deviceManager: AndroidDeviceManager;
+  adb: AdbService;
   scrcpy: ScrcpyService;
   screen: AndroidScreenService;
   files: AndroidFileService;
   apps: AndroidAppService;
   logcat: AndroidLogcatService;
   diagnostics: AndroidDiagnosticsService;
+  storage: DiagnosticStorageService;
+  detector: EventDetectionEngine;
+  crashes: CrashAnrAnalyzer;
+  sessions: DiagnosticSessionService;
+  comparison: SessionComparisonService;
   logger: StructuredLogger;
 }): void {
-  const { registry, deviceManager, scrcpy, screen, files, apps, logcat, diagnostics, logger } = deps;
+  const {
+    registry,
+    deviceManager,
+    adb,
+    scrcpy,
+    screen,
+    files,
+    apps,
+    logcat,
+    diagnostics,
+    storage,
+    detector,
+    crashes,
+    sessions,
+    comparison,
+    logger
+  } = deps;
 
   ipcMain.handle(IPC_CHANNELS.GET_CAPABILITIES, () => registry.getEnvironmentCapabilities());
   ipcMain.handle(IPC_CHANNELS.LIST_DEVICES, () => registry.getDevices());
@@ -188,8 +224,8 @@ export function registerIpcHandlers(deps: {
   );
 
   // Live Logcat, Diagnostics & Console
-  ipcMain.handle(IPC_CHANNELS.START_LOGCAT, (_event, deviceId: string) =>
-    logcat.startLogcat(resolveAndroidSerial(registry, deviceId))
+  ipcMain.handle(IPC_CHANNELS.START_LOGCAT, (_event, deviceId: string, options?: StartLogcatOptions) =>
+    logcat.startLogcat(resolveAndroidSerial(registry, deviceId), options)
   );
 
   ipcMain.handle(IPC_CHANNELS.STOP_LOGCAT, (_event, deviceId: string) =>
@@ -199,6 +235,215 @@ export function registerIpcHandlers(deps: {
   ipcMain.handle(IPC_CHANNELS.CLEAR_DEVICE_LOGCAT, (_event, deviceId: string) =>
     logcat.clearDeviceLogcat(resolveAndroidSerial(registry, deviceId))
   );
+
+  ipcMain.handle(IPC_CHANNELS.GET_LOGCAT_SNAPSHOT, (_event, deviceId?: string) => logcat.getMemoryLogs(deviceId));
+
+  ipcMain.handle(IPC_CHANNELS.CLEAR_MEMORY_LOGCAT, (_event, deviceId?: string) => {
+    logcat.clearMemoryLogs(deviceId);
+  });
+
+  // Saved Log Filters
+  ipcMain.handle(IPC_CHANNELS.LIST_LOG_FILTERS, () => storage.listFilters());
+  ipcMain.handle(IPC_CHANNELS.SAVE_LOG_FILTER, (_event, filter: LogFilterConfig) => storage.saveFilter(filter));
+  ipcMain.handle(IPC_CHANNELS.DELETE_LOG_FILTER, (_event, filterId: string) => storage.deleteFilter(filterId));
+
+  // Event Detection Engine
+  ipcMain.handle(IPC_CHANNELS.LIST_DETECTED_EVENTS, (_event, sessionId?: string) =>
+    sessionId ? storage.listDetectedEvents(sessionId) : detector.getRecentEvents(800)
+  );
+  ipcMain.handle(IPC_CHANNELS.CLEAR_DETECTED_EVENTS, () => {
+    detector.clearEvents();
+  });
+  ipcMain.handle(IPC_CHANNELS.LIST_EVENT_RULES, () => detector.getRules());
+  ipcMain.handle(IPC_CHANNELS.SAVE_EVENT_RULE, (_event, rule: EventDetectionRule) => {
+    storage.saveCustomEventRule(rule);
+    detector.setRules([...BUILTIN_EVENT_RULES, ...storage.listCustomEventRules()]);
+    return detector.getRules();
+  });
+  ipcMain.handle(IPC_CHANNELS.DELETE_EVENT_RULE, (_event, ruleId: string) => {
+    storage.deleteCustomEventRule(ruleId);
+    detector.setRules([...BUILTIN_EVENT_RULES, ...storage.listCustomEventRules()]);
+    return detector.getRules();
+  });
+
+  // Diagnostic Sessions & Timeline
+  ipcMain.handle(
+    IPC_CHANNELS.START_DIAGNOSTIC_SESSION,
+    (_event, deviceId: string, name: string, notes?: string) => sessions.startSession(deviceId, name, notes)
+  );
+  ipcMain.handle(IPC_CHANNELS.PAUSE_DIAGNOSTIC_SESSION, () => sessions.pauseSession());
+  ipcMain.handle(IPC_CHANNELS.RESUME_DIAGNOSTIC_SESSION, () => sessions.resumeSession());
+  ipcMain.handle(IPC_CHANNELS.STOP_DIAGNOSTIC_SESSION, () => sessions.stopSession());
+  ipcMain.handle(IPC_CHANNELS.LIST_DIAGNOSTIC_SESSIONS, (_event, query?: string) => sessions.listSessions(query));
+  ipcMain.handle(IPC_CHANNELS.GET_DIAGNOSTIC_SESSION, (_event, sessionId: string) =>
+    sessions.getSessionDetail(sessionId)
+  );
+  ipcMain.handle(IPC_CHANNELS.DELETE_DIAGNOSTIC_SESSION, (_event, sessionId: string) =>
+    sessions.deleteSession(sessionId)
+  );
+  ipcMain.handle(IPC_CHANNELS.ATTACH_SESSION_SCREENSHOT, (_event, deviceId: string, caption?: string) =>
+    sessions.attachScreenshot(deviceId, caption)
+  );
+  ipcMain.handle(
+    IPC_CHANNELS.ADD_SESSION_ANNOTATION,
+    (
+      _event,
+      input: {
+        sessionId?: string;
+        deviceId?: string;
+        title: string;
+        note: string;
+        bookmarked?: boolean;
+        linkedEventId?: string;
+        linkedLogId?: string;
+        timestamp?: string;
+      }
+    ) => sessions.addAnnotation(input)
+  );
+  ipcMain.handle(IPC_CHANNELS.TOGGLE_ANNOTATION_BOOKMARK, (_event, annotationId: string) =>
+    storage.toggleAnnotationBookmark(annotationId)
+  );
+  ipcMain.handle(IPC_CHANNELS.EXPORT_DIAGNOSTIC_SESSION, async (_event, sessionId: string) => {
+    const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+    const picked = await dialog.showOpenDialog(win, {
+      title: 'Choose Directory to Export Diagnostic Bundle',
+      properties: ['openDirectory', 'createDirectory']
+    });
+    if (picked.canceled || picked.filePaths.length === 0) {
+      return { ok: false, message: 'Session bundle export cancelled.' };
+    }
+    const targetDir = path.join(picked.filePaths[0], `autolab-${sessionId}`);
+    return sessions.exportSessionBundleToDirectory(sessionId, targetDir);
+  });
+  ipcMain.handle(IPC_CHANNELS.GET_DIAGNOSTIC_TIMELINE, (_event, sessionId?: string) =>
+    sessions.buildTimeline(sessionId)
+  );
+
+  // Crash & ANR Analyzer + Tombstones
+  ipcMain.handle(IPC_CHANNELS.LIST_CRASH_RECORDS, (_event, sessionId?: string) =>
+    sessionId ? storage.listCrashRecords(sessionId) : crashes.getRecords()
+  );
+  ipcMain.handle(IPC_CHANNELS.IMPORT_TOMBSTONE_FILE, async (_event, deviceId?: string, sessionId?: string) => {
+    const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+    const picked = await dialog.showOpenDialog(win, {
+      title: 'Import Android Tombstone File(s)',
+      properties: ['openFile', 'multiSelections']
+    });
+    if (picked.canceled || picked.filePaths.length === 0) {
+      return { importedCount: 0, records: [], message: 'Tombstone import cancelled.' };
+    }
+    const imported = picked.filePaths.map((fp) => {
+      const raw = fs.readFileSync(fp, 'utf8');
+      const rec = crashes.parseTombstoneText(raw, fp, deviceId ?? 'imported', sessionId);
+      if (sessionId) storage.upsertCrashRecord({ ...rec, sessionId });
+      return rec;
+    });
+    return {
+      importedCount: imported.length,
+      records: imported,
+      message: `Imported ${imported.length} tombstone file(s).`
+    };
+  });
+  ipcMain.handle(IPC_CHANNELS.PULL_TOMBSTONES_FROM_DEVICE, async (_event, deviceId: string, sessionId?: string) => {
+    const serial = resolveAndroidSerial(registry, deviceId);
+    try {
+      const listing = await adb.runShellArgs(serial, ['ls', '-1t', '/data/tombstones'], 6000);
+      const filesList = listing
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter((l) => l.startsWith('tombstone_'))
+        .slice(0, 3);
+      if (filesList.length === 0) {
+        return {
+          importedCount: 0,
+          records: [],
+          message: 'No tombstone files found or /data/tombstones is restricted on this production build.'
+        };
+      }
+      const imported = [];
+      for (const name of filesList) {
+        try {
+          const content = await adb.runShellArgs(serial, ['head', '-n', '180', `/data/tombstones/${name}`], 8000);
+          if (!content.trim() || /permission denied/i.test(content)) continue;
+          const rec = crashes.parseTombstoneText(content, `/data/tombstones/${name}`, deviceId, sessionId);
+          if (sessionId) storage.upsertCrashRecord({ ...rec, sessionId });
+          imported.push(rec);
+        } catch {
+          // ignore restricted entry
+        }
+      }
+      return {
+        importedCount: imported.length,
+        records: imported,
+        message:
+          imported.length > 0
+            ? `Imported ${imported.length} tombstone(s) from ${serial}.`
+            : 'Tombstones were not readable on this device build (/data/tombstones restricted).'
+      };
+    } catch {
+      return {
+        importedCount: 0,
+        records: [],
+        message: '/data/tombstones is not accessible on non-rooted/production builds. Export a bugreport or import a tombstone file locally.'
+      };
+    }
+  });
+  ipcMain.handle(IPC_CHANNELS.EXPORT_CRASH_RECORD, async (_event, crashId: string) => {
+    const rec = crashes.getRecordById(crashId);
+    if (!rec) return { ok: false, message: 'Crash record not found.' };
+    const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+    const picked = await dialog.showSaveDialog(win, {
+      defaultPath: `crash-${rec.id}.txt`
+    });
+    if (picked.canceled || !picked.filePath) return { ok: false, message: 'Export cancelled.' };
+    fs.writeFileSync(picked.filePath, crashes.formatCrashReport(rec), 'utf8');
+    return { ok: true, message: `Exported ${path.basename(picked.filePath)}`, outputPath: picked.filePath };
+  });
+
+  // Session & Log Comparison
+  ipcMain.handle(IPC_CHANNELS.COMPARE_DIAGNOSTIC_SESSIONS, (_event, baselineId: string, targetId: string) => {
+    const a = sessions.getSessionDetail(baselineId);
+    const b = sessions.getSessionDetail(targetId);
+    if (!a || !b) throw new Error('Both baseline and target sessions must exist to compare.');
+    return comparison.compareDatasets(
+      { id: a.id, name: a.name, logs: a.logs, events: a.events },
+      { id: b.id, name: b.name, logs: b.logs, events: b.events }
+    );
+  });
+  ipcMain.handle(IPC_CHANNELS.COMPARE_LOG_FILES, async () => {
+    const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+    const pickedA = await dialog.showOpenDialog(win, {
+      title: 'Select Baseline (A) Log File (.log, .txt, .ndjson)',
+      properties: ['openFile']
+    });
+    if (pickedA.canceled || pickedA.filePaths.length === 0) return null;
+    const pickedB = await dialog.showOpenDialog(win, {
+      title: 'Select Target (B) Log File (.log, .txt, .ndjson)',
+      properties: ['openFile']
+    });
+    if (pickedB.canceled || pickedB.filePaths.length === 0) return null;
+    const dsA = comparison.loadDatasetFromFile(pickedA.filePaths[0]);
+    const dsB = comparison.loadDatasetFromFile(pickedB.filePaths[0]);
+    return comparison.compareDatasets(dsA, dsB);
+  });
+  ipcMain.handle(IPC_CHANNELS.EXPORT_COMPARISON_REPORT, async (_event, result: SessionComparisonResult) => {
+    const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+    const picked = await dialog.showSaveDialog(win, {
+      defaultPath: `autolab-comparison-${Date.now()}.md`,
+      filters: [{ name: 'Markdown Report', extensions: ['md'] }]
+    });
+    if (picked.canceled || !picked.filePath) return { ok: false, message: 'Export cancelled.' };
+    fs.writeFileSync(picked.filePath, comparison.formatMarkdownReport(result), 'utf8');
+    return { ok: true, message: `Saved comparison report ${path.basename(picked.filePath)}`, outputPath: picked.filePath };
+  });
+
+  // Diagnostic Settings
+  ipcMain.handle(IPC_CHANNELS.GET_DIAGNOSTIC_SETTINGS, () => storage.getSettings());
+  ipcMain.handle(IPC_CHANNELS.UPDATE_DIAGNOSTIC_SETTINGS, (_event, patch: Partial<DiagnosticSettingsConfig>) => {
+    const next = storage.updateSettings(patch);
+    logcat.setMaxMemoryLogs(next.maxMemoryLogs);
+    return next;
+  });
 
   ipcMain.handle(IPC_CHANNELS.EXPORT_TEXT_FILE, async (_event, defaultName: string, content: string) => {
     const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
@@ -243,4 +488,7 @@ export function registerIpcHandlers(deps: {
   logcat.on('batch', (batch) => broadcast(IPC_CHANNELS.EVENT_LOGCAT_BATCH, batch));
   logcat.on('status', (st) => broadcast(IPC_CHANNELS.EVENT_LOGCAT_STATUS, st));
   files.on('progress', (prog) => broadcast(IPC_CHANNELS.EVENT_TRANSFER_PROGRESS, prog));
+  detector.on('detected', (ev) => broadcast(IPC_CHANNELS.EVENT_DIAGNOSTIC_EVENT, ev));
+  crashes.on('crash', (cr) => broadcast(IPC_CHANNELS.EVENT_CRASH_DETECTED, cr));
+  sessions.on('session-updated', (s) => broadcast(IPC_CHANNELS.EVENT_SESSION_UPDATED, s));
 }
