@@ -82,6 +82,9 @@ export interface DetectedDiagnosticEvent {
   ruleId: string;
   ruleName: string;
   explanation: string;
+  confidence?: 'low' | 'medium' | 'high';
+  detectionMethod?: string;
+  evidenceRef?: string;
 }
 
 export type CrashKind = 'java-crash' | 'anr' | 'native-crash' | 'tombstone';
@@ -106,6 +109,8 @@ export interface CrashAnrRecord {
 
 export type TimelineItemKind =
   | 'log'
+  | 'ios-syslog'
+  | 'carplay'
   | 'device-lifecycle'
   | 'bluetooth'
   | 'projection'
@@ -131,6 +136,9 @@ export interface DiagnosticTimelineItem {
   bookmarked?: boolean;
   note?: string;
   sessionId?: string;
+  confidence?: 'low' | 'medium' | 'high';
+  detectionMethod?: string;
+  evidenceRef?: string;
 }
 
 export interface DiagnosticAnnotation {

@@ -86,6 +86,24 @@ export const IPC_CHANNELS = {
   GET_DIAGNOSTIC_SETTINGS: 'autolab:get-diagnostic-settings',
   UPDATE_DIAGNOSTIC_SETTINGS: 'autolab:update-diagnostic-settings',
 
+  // Phase 4: iPhone, CarPlay & iOS Automation
+  PAIR_IOS_DEVICE: 'autolab:pair-ios-device',
+  GET_IOS_SCREEN_STATUS: 'autolab:get-ios-screen-status',
+  SAVE_IOS_SCREENSHOT_AS: 'autolab:save-ios-screenshot-as',
+  START_IOS_SYSLOG: 'autolab:start-ios-syslog',
+  STOP_IOS_SYSLOG: 'autolab:stop-ios-syslog',
+  PULL_IOS_CRASH_REPORTS: 'autolab:pull-ios-crash-reports',
+
+  GET_CARPLAY_STATE: 'autolab:get-carplay-state',
+  RESET_CARPLAY_STATE: 'autolab:reset-carplay-state',
+  SET_CARPLAY_MANUAL_HINT: 'autolab:set-carplay-manual-hint',
+  LIST_CARPLAY_SCENARIOS: 'autolab:list-carplay-scenarios',
+  RUN_CARPLAY_SCENARIO: 'autolab:run-carplay-scenario',
+
+  GET_IOS_AUTOMATION_STATUS: 'autolab:get-ios-automation-status',
+  CONFIGURE_IOS_AUTOMATION_ENDPOINTS: 'autolab:configure-ios-automation-endpoints',
+  EXEC_IOS_AUTOMATION_ACTION: 'autolab:exec-ios-automation-action',
+
   // Workbench logs & events
   GET_RECENT_EVENTS: 'autolab:get-recent-events',
   GET_RECENT_LOGS: 'autolab:get-recent-logs',
@@ -102,5 +120,9 @@ export const IPC_CHANNELS = {
   EVENT_TRANSFER_PROGRESS: 'autolab:event:transfer-progress',
   EVENT_DIAGNOSTIC_EVENT: 'autolab:event:diagnostic-event',
   EVENT_CRASH_DETECTED: 'autolab:event:crash-detected',
-  EVENT_SESSION_UPDATED: 'autolab:event:session-updated'
+  EVENT_SESSION_UPDATED: 'autolab:event:session-updated',
+  EVENT_IOS_SYSLOG_BATCH: 'autolab:event:ios-syslog-batch',
+  EVENT_IOS_SYSLOG_STATUS: 'autolab:event:ios-syslog-status',
+  EVENT_CARPLAY_STATE: 'autolab:event:carplay-state',
+  EVENT_CARPLAY_SIGNAL: 'autolab:event:carplay-signal'
 } as const;

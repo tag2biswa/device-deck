@@ -1,9 +1,9 @@
-import type { DeviceCapabilities, IosToolchainStatus, ManagedDevice } from '../../../shared/types/device';
+import type { ActionResult, DeviceCapabilities, IosToolchainStatus, ManagedDevice } from '../../../shared/types/device';
 import type { IOSDeviceService as IIOSDeviceService } from '../../../shared/types/services';
 import { runBinary } from '../adb/processRunner';
 import { inspectIosToolchain } from './iosToolLocator';
 
-function parseIdeviceKeyValues(raw: string): Record<string, string> {
+export function parseIdeviceKeyValues(raw: string): Record<string, string> {
   const out: Record<string, string> = {};
   for (const line of raw.split(/\r?\n/)) {
     const idx = line.indexOf(':');
@@ -19,37 +19,78 @@ export class IOSDeviceService implements IIOSDeviceService {
     return status;
   }
 
-  private buildCapabilities(status: IosToolchainStatus, paired: boolean): DeviceCapabilities {
+  private buildCapabilities(status: IosToolchainStatus, paired: boolean, wdaReachable = false): DeviceCapabilities {
+    const screenshotSupported = (status.ideviceScreenshotAvailable && paired) || wdaReachable;
     return {
-      discovery: { supported: status.ideviceIdAvailable || status.devicectlAvailable },
-      screenCapture: status.ideviceScreenshotAvailable && paired
+      discovery: {
+        supported: status.ideviceIdAvailable || status.devicectlAvailable,
+        reason:
+          status.ideviceIdAvailable || status.devicectlAvailable
+            ? undefined
+            : 'Install libimobiledevice (`brew install libimobiledevice usbmuxd`) or full Xcode.'
+      },
+      screenCapture: screenshotSupported
         ? { supported: true }
         : {
             supported: false,
-            reason: !status.ideviceScreenshotAvailable
-              ? 'idevicescreenshot not installed (`brew install libimobiledevice`).'
-              : 'Device must be trusted/paired with Developer Disk Image mounted.'
+            reason: !status.ideviceScreenshotAvailable && !wdaReachable
+              ? 'Requires WebDriverAgent `/screenshot` or `idevicescreenshot` with a mounted Developer Disk Image.'
+              : 'Device must be unlocked and trusted/paired with Developer Disk Image mounted.'
           },
       liveMirroring: {
         supported: false,
-        reason: 'iOS does not allow raw headless framebuffer streaming over USB without WebDriverAgent or QuickTime capture.'
+        reason: 'Live USB headless mirroring is not supported through Apple public APIs (unlike Android scrcpy).'
       },
-      touchControl: {
-        supported: false,
-        reason: 'iOS restricts remote touch injection over USB; requires a signed WebDriverAgent / XCTest session (CarPlay & OS alerts remain restricted).'
-      },
+      touchControl: wdaReachable
+        ? {
+            supported: true,
+            reason: 'Scoped to normal iPhone apps via active WebDriverAgent session (CarPlay & OS prompts excluded).'
+          }
+        : {
+            supported: false,
+            reason: 'Requires a signed WebDriverAgent / Appium XCUITest session (CarPlay & OS alerts remain restricted).'
+          },
       fileTransfer: {
         supported: false,
-        reason: 'iOS filesystem is sandboxed; only app-shared Documents are accessible via AFC/ifuse.'
+        reason: 'iOS filesystem is sandboxed; only UIFileSharingEnabled app containers are accessible via AFC/ifuse.'
       },
-      appManagement: {
-        supported: false,
-        reason: 'Requires ideviceinstaller or Xcode devicectl in a later phase.'
-      },
+      appManagement: status.devicectlAvailable
+        ? { supported: true }
+        : {
+            supported: false,
+            reason: 'Requires Xcode `devicectl` or `ideviceinstaller` + signed IPA provisioning.'
+          },
       logCollection: status.ideviceSyslogAvailable && paired
         ? { supported: true }
-        : { supported: false, reason: 'idevicesyslog unavailable or iPhone not yet paired.' }
+        : {
+            supported: false,
+            reason: !status.ideviceSyslogAvailable
+              ? 'idevicesyslog unavailable (`brew install libimobiledevice`).'
+              : 'iPhone must be trusted/paired for syslog streaming.'
+          }
     };
+  }
+
+  async pairDevice(udid: string): Promise<ActionResult> {
+    const { tools } = await inspectIosToolchain();
+    if (!tools.idevicePair) {
+      return {
+        ok: false,
+        message: 'idevicepair is not installed. Run `brew install libimobiledevice usbmuxd` on macOS.'
+      };
+    }
+
+    try {
+      const { stdout } = await runBinary(tools.idevicePair, ['-u', udid, 'pair'], { timeoutMs: 8000 });
+      const msg = stdout.trim() || `Pairing validated for ${udid}`;
+      return { ok: true, message: msg };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Pairing failed';
+      return {
+        ok: false,
+        message: `${msg}. Unlock your iPhone and tap "Trust This Computer" when prompted.`
+      };
+    }
   }
 
   async discoverDevices(): Promise<ManagedDevice[]> {
@@ -65,14 +106,14 @@ export class IOSDeviceService implements IIOSDeviceService {
       const { stdout } = await runBinary(tools.ideviceId, ['-l'], { timeoutMs: 4000 });
       stdout.split(/\r?\n/).map((s) => s.trim()).filter(Boolean).forEach((u) => usbSet.add(u));
     } catch {
-      // ignore if usbmuxd has no devices
+      // usbmuxd not running or no USB device attached
     }
 
     try {
       const { stdout } = await runBinary(tools.ideviceId, ['-n'], { timeoutMs: 4000 });
       stdout.split(/\r?\n/).map((s) => s.trim()).filter(Boolean).forEach((u) => wifiSet.add(u));
     } catch {
-      // ignore
+      // ignore network lookup error
     }
 
     const allUdids = Array.from(new Set([...usbSet, ...wifiSet]));
@@ -84,7 +125,7 @@ export class IOSDeviceService implements IIOSDeviceService {
         if (tools.idevicePair) {
           try {
             const { stdout } = await runBinary(tools.idevicePair, ['-u', udid, 'validate'], { timeoutMs: 4000 });
-            paired = stdout.toLowerCase().includes('validated pairing');
+            paired = stdout.toLowerCase().includes('validated pairing') || stdout.toLowerCase().includes('success');
           } catch {
             paired = false;
           }
@@ -112,7 +153,7 @@ export class IOSDeviceService implements IIOSDeviceService {
           platform: 'ios',
           serial: udid,
           name: info.DeviceName || info.ProductType || 'Apple iPhone',
-          model: info.ProductType || info.ModelNumber || 'iPhone',
+          model: info.ProductType || info.HardwareModel || info.ModelNumber || 'iPhone',
           manufacturer: 'Apple',
           osVersion: info.ProductVersion ? `iOS ${info.ProductVersion}` : undefined,
           buildNumber: info.BuildVersion,

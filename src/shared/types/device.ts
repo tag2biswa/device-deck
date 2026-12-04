@@ -14,6 +14,19 @@ import type {
   TombstoneImportResult
 } from './diagnostics';
 
+import type {
+  CarPlayLifecycleSignal,
+  CarPlayScenarioDefinition,
+  CarPlayScenarioExecutionResult,
+  CarPlayScenarioId,
+  CarPlayStateSnapshot,
+  IosAutomationActionRequest,
+  IosAutomationActionResult,
+  IosAutomationStatus,
+  IosCrashReportItem,
+  IosScreenVisualizationStatus
+} from './iosCarplay';
+
 export type DevicePlatform = 'android' | 'ios';
 
 export type ConnectionType = 'usb' | 'wifi' | 'emulator' | 'simulator' | 'unknown';
@@ -24,6 +37,7 @@ export type NavSectionId =
   | 'dashboard'
   | 'workspace'
   | 'devices'
+  | 'iphone'
   | 'files'
   | 'apps'
   | 'logs'
@@ -92,6 +106,8 @@ export interface IosToolchainStatus {
   idevicePairAvailable: boolean;
   ideviceScreenshotAvailable: boolean;
   ideviceSyslogAvailable: boolean;
+  ideviceCrashReportAvailable?: boolean;
+  appiumAvailable?: boolean;
   missingTools: string[];
   limitationsSummary: string;
 }
@@ -377,6 +393,28 @@ export interface AutolabDesktopApi {
   getDiagnosticSettings: () => Promise<DiagnosticSettingsConfig>;
   updateDiagnosticSettings: (patch: Partial<DiagnosticSettingsConfig>) => Promise<DiagnosticSettingsConfig>;
 
+  // Phase 4: iPhone, CarPlay & iOS Automation
+  pairIosDevice: (deviceId: string) => Promise<ActionResult>;
+  getIosScreenStatus: (deviceId: string) => Promise<IosScreenVisualizationStatus>;
+  saveIosScreenshotAs: (deviceId: string) => Promise<ActionResult>;
+  startIosSyslog: (deviceId: string) => Promise<ActionResult>;
+  stopIosSyslog: (deviceId: string) => Promise<ActionResult>;
+  pullIosCrashReports: (deviceId: string) => Promise<{ ok: boolean; message: string; reports: IosCrashReportItem[] }>;
+
+  getCarPlayState: () => Promise<CarPlayStateSnapshot>;
+  resetCarPlayState: () => Promise<CarPlayStateSnapshot>;
+  setCarPlayManualHint: (state: CarPlayStateSnapshot['state'], note?: string) => Promise<CarPlayStateSnapshot>;
+  listCarPlayScenarios: () => Promise<CarPlayScenarioDefinition[]>;
+  runCarPlayScenario: (
+    scenarioId: CarPlayScenarioId,
+    androidDeviceId?: string,
+    iosDeviceId?: string
+  ) => Promise<CarPlayScenarioExecutionResult>;
+
+  getIosAutomationStatus: (wdaEndpoint?: string, appiumEndpoint?: string) => Promise<IosAutomationStatus>;
+  configureIosAutomationEndpoints: (wdaEndpoint: string, appiumEndpoint: string) => Promise<IosAutomationStatus>;
+  executeIosAutomationAction: (req: IosAutomationActionRequest) => Promise<IosAutomationActionResult>;
+
   getRecentEvents: () => Promise<DeviceLifecycleEvent[]>;
   getRecentLogs: () => Promise<DiagnosticLogEntry[]>;
   clearLogs: () => Promise<void>;
@@ -392,4 +430,8 @@ export interface AutolabDesktopApi {
   onDiagnosticEvent: (cb: (event: DetectedDiagnosticEvent) => void) => () => void;
   onCrashDetected: (cb: (crash: CrashAnrRecord) => void) => () => void;
   onSessionUpdated: (cb: (session: DiagnosticSessionSummary | null) => void) => () => void;
+  onIosSyslogBatch: (cb: (batch: LogcatBatchEvent) => void) => () => void;
+  onIosSyslogStatus: (cb: (status: LogcatStatusEvent) => void) => () => void;
+  onCarPlayStateUpdated: (cb: (snapshot: CarPlayStateSnapshot) => void) => () => void;
+  onCarPlaySignal: (cb: (signal: CarPlayLifecycleSignal) => void) => () => void;
 }

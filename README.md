@@ -46,6 +46,11 @@
 - [Automotive Log Profiles & Event Rules](docs/AUTOMOTIVE_LOG_PROFILES.md)
 - [Diagnostic Session & Storage Format](docs/DIAGNOSTIC_SESSION_FORMAT.md)
 - [Phase 3 Test Results](docs/PHASE3_TEST_RESULTS.md)
+- [Phase 4 iOS & CarPlay Feasibility](docs/IOS_CARPLAY_FEASIBILITY.md)
+- [Phase 4 iOS Device Integration](docs/IOS_DEVICE_INTEGRATION.md)
+- [Phase 4 CarPlay Architecture](docs/CARPLAY_ARCHITECTURE.md)
+- [Phase 4 CarPlay Test Scenarios](docs/CARPLAY_TEST_SCENARIOS.md)
+- [Phase 4 Test Results](docs/PHASE4_TEST_RESULTS.md)
 
 ---
 

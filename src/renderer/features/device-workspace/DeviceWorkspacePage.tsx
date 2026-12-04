@@ -7,6 +7,7 @@ import {
   FolderOpen,
   Fullscreen,
   Home,
+  Link2,
   Maximize2,
   Minimize2,
   Package,
@@ -35,6 +36,7 @@ import type {
   ScreenCaptureResult,
   VideoFramePacket
 } from '../../../shared/types/device';
+import type { CarPlayStateSnapshot } from '../../../shared/types/iosCarplay';
 import { StatusPill } from '../../components/StatusPill';
 import { getAutolabApi, hasAutolabBridge } from '../../services/autolabClient';
 
@@ -110,6 +112,10 @@ export function DeviceWorkspacePage({
   const [textInput, setTextInput] = useState('');
   const [ripples, setRipples] = useState<TouchRipple[]>([]);
   const [iosMessage, setIosMessage] = useState<string | null>(null);
+  const [iosShot, setIosShot] = useState<ScreenCaptureResult | null>(null);
+  const [iosCaptureBusy, setIosCaptureBusy] = useState(false);
+  const [iosSyslogActive, setIosSyslogActive] = useState(false);
+  const [carplayState, setCarplayState] = useState<CarPlayStateSnapshot | null>(null);
 
   // Stream & Resizable layout controls
   const [maxSize, setMaxSize] = useState(1080);
@@ -248,6 +254,22 @@ export function DeviceWorkspacePage({
       resetDecoder();
     };
   }, [activeAndroidId]);
+
+  useEffect(() => {
+    if (!hasAutolabBridge()) return;
+    const api = getAutolabApi();
+    void api.getCarPlayState().then((s) => setCarplayState(s));
+    const unsubCp = api.onCarPlayStateUpdated((s) => setCarplayState(s));
+    const unsubSys = api.onIosSyslogStatus((st) => {
+      if (!iosDevice || st.deviceId === iosDevice.id) {
+        setIosSyslogActive(st.active);
+      }
+    });
+    return () => {
+      unsubCp();
+      unsubSys();
+    };
+  }, [iosDevice]);
 
   const handleSelectAndroid = (id: string) => {
     if (mirrorActive && activeAndroidId && hasAutolabBridge()) {
@@ -514,6 +536,24 @@ export function DeviceWorkspacePage({
             <RefreshCw className="h-3.5 w-3.5" />
             Scan Fleet
           </button>
+        </div>
+      </div>
+
+      {/* 3 Separate Connection Indicators */}
+      <div className="grid grid-cols-1 gap-2 border-b border-slate-800 bg-slate-950/80 px-4 py-1.5 text-[11px] sm:grid-cols-3">
+        <div className="flex items-center justify-between rounded border border-slate-800 bg-slate-900/70 px-2.5 py-1">
+          <span className="text-slate-400">1. HU ↔ Workstation (ADB):</span>
+          <StatusPill state={androidDevice?.connectionState ?? 'offline'} label={androidDevice ? androidDevice.connectionState : 'none'} />
+        </div>
+        <div className="flex items-center justify-between rounded border border-slate-800 bg-slate-900/70 px-2.5 py-1">
+          <span className="text-slate-400">2. iPhone ↔ Workstation (USB):</span>
+          <StatusPill state={iosDevice?.connectionState ?? 'offline'} label={iosDevice ? `${iosDevice.connectionState}` : 'none'} />
+        </div>
+        <div className="flex items-center justify-between rounded border border-slate-800 bg-slate-900/70 px-2.5 py-1">
+          <span className="text-slate-400">3. iPhone ↔ HU (CarPlay):</span>
+          <span className="font-mono text-cyan-300">
+            {carplayState?.state ?? 'DISCONNECTED'} ({carplayState?.evidenceMode ?? 'inferred'})
+          </span>
         </div>
       </div>
 
@@ -969,7 +1009,7 @@ export function DeviceWorkspacePage({
           />
         )}
 
-        {/* RIGHT PANEL: IPHONE / CARPLAY (Preserved Phase 1 Surface) */}
+        {/* RIGHT PANEL: IPHONE / CARPLAY (Phase 4 Real Integration & Honest Capabilities) */}
         {!androidExpanded && (
           <section className="flex flex-1 min-w-[260px] min-h-0 flex-col overflow-hidden rounded-xl border border-slate-800 bg-slate-900/60">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900 px-3.5 py-2">
@@ -978,6 +1018,13 @@ export function DeviceWorkspacePage({
                 <span className="text-xs font-bold uppercase tracking-wider text-emerald-300">
                   iPhone / CarPlay
                 </span>
+                <button
+                  onClick={() => onNavigate('iphone')}
+                  className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-[10.5px] text-slate-300 hover:bg-slate-700"
+                  title="Open iPhone & CarPlay Center"
+                >
+                  <Link2 className="h-3 w-3" /> CarPlay Center
+                </button>
               </div>
               <div className="flex items-center gap-2">
                 <select
@@ -997,60 +1044,98 @@ export function DeviceWorkspacePage({
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 bg-slate-950/60 px-3.5 py-1.5">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   disabled
-                  title="Live iOS framebuffer mirroring is not supported over plain USB"
-                  className="inline-flex cursor-not-allowed items-center gap-1.5 rounded-md border border-slate-800 bg-slate-900 px-2.5 py-1 text-xs font-medium text-slate-500"
+                  title="Headless live iOS framebuffer streaming is not supported publicly over USB"
+                  className="inline-flex cursor-not-allowed items-center gap-1.5 rounded-md border border-slate-800 bg-slate-900 px-2 py-1 text-xs font-medium text-slate-500"
                 >
                   <Play className="h-3 w-3" />
-                  Start Mirror (Unsupported)
+                  Live Mirror (Unsupported)
                 </button>
                 <button
-                  onClick={() =>
-                    setIosMessage(
-                      iosDevice?.capabilities.screenCapture.reason ??
-                        'iPhone screenshot requires libimobiledevice (`idevicescreenshot`) and a mounted Developer Disk Image.'
-                    )
-                  }
-                  disabled={!iosDevice}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-40"
+                  onClick={async () => {
+                    if (!iosDevice) return;
+                    setIosCaptureBusy(true);
+                    setIosMessage(null);
+                    try {
+                      const res = await getAutolabApi().captureScreenshot(iosDevice.id);
+                      setIosShot(res);
+                      setIosMessage(`Captured iPhone PNG (${Math.round(res.byteLength / 1024)} KB)`);
+                    } catch (err) {
+                      setIosMessage(err instanceof Error ? err.message : 'Screenshot failed');
+                    } finally {
+                      setIosCaptureBusy(false);
+                    }
+                  }}
+                  disabled={!iosDevice || iosCaptureBusy}
+                  className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-40"
                 >
                   <Camera className="h-3.5 w-3.5" />
-                  Screenshot
+                  {iosCaptureBusy ? 'Capturing...' : 'Screenshot'}
+                </button>
+                <button
+                  onClick={async () => {
+                    if (!iosDevice) return;
+                    const res = iosSyslogActive
+                      ? await getAutolabApi().stopIosSyslog(iosDevice.id)
+                      : await getAutolabApi().startIosSyslog(iosDevice.id);
+                    setIosMessage(res.message);
+                  }}
+                  disabled={!iosDevice || !iosDevice.paired}
+                  className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium disabled:opacity-40 ${
+                    iosSyslogActive
+                      ? 'bg-rose-600 text-white'
+                      : 'border border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700'
+                  }`}
+                >
+                  <Terminal className="h-3 w-3" />
+                  {iosSyslogActive ? 'Stop Syslog' : 'Syslog'}
                 </button>
               </div>
-              <span className="font-mono text-[11px] text-slate-400">
-                libimobiledevice: {capabilities?.ios.ideviceIdAvailable ? 'Detected' : 'Missing'}
+              <span className="font-mono text-[10.5px] text-cyan-300">
+                CarPlay: {carplayState?.state ?? 'DISCONNECTED'}
               </span>
             </div>
 
             <div className="flex flex-1 min-h-0 flex-col items-center justify-center overflow-auto bg-slate-950 p-4">
-              <div className="max-w-md rounded-xl border border-slate-800 bg-slate-900/70 p-5">
-                <div className="flex items-center gap-2 text-amber-300">
-                  <ShieldAlert className="h-5 w-5 shrink-0" />
-                  <span className="text-sm font-semibold">
-                    {iosDevice ? `${iosDevice.name} — iOS Capability Status` : 'No iPhone Connected'}
+              {iosShot ? (
+                <div className="flex flex-col items-center gap-2">
+                  <div className="rounded-full border border-amber-500/40 bg-amber-500/10 px-2.5 py-0.5 text-[10.5px] text-amber-200">
+                    Static iPhone Screenshot (Not a Live Stream)
+                  </div>
+                  <img src={iosShot.dataUrl} alt={iosDevice?.name ?? 'iPhone'} className="max-h-[420px] rounded-xl border border-slate-700 object-contain" />
+                  <span className="font-mono text-[10.5px] text-slate-500">
+                    {iosShot.byteLength.toLocaleString()} bytes · {iosShot.capturedAt.slice(11, 19)}
                   </span>
                 </div>
-                <p className="mt-2 text-xs leading-relaxed text-slate-300">
-                  {capabilities?.ios.limitationsSummary ??
-                    'Apple iOS restricts headless framebuffer mirroring, USB remote touch injection, and CarPlay UI automation.'}
-                </p>
-                {capabilities && capabilities.ios.missingTools.length > 0 && (
-                  <div className="mt-3 rounded-lg border border-slate-800 bg-slate-950 p-3">
-                    <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                      Missing Host Prerequisites
-                    </div>
-                    <ul className="mt-1.5 space-y-1 font-mono text-[11px] text-amber-200">
-                      {capabilities.ios.missingTools.map((tool) => (
-                        <li key={tool}>• {tool}</li>
-                      ))}
-                    </ul>
+              ) : (
+                <div className="max-w-md rounded-xl border border-slate-800 bg-slate-900/70 p-5">
+                  <div className="flex items-center gap-2 text-amber-300">
+                    <ShieldAlert className="h-5 w-5 shrink-0" />
+                    <span className="text-sm font-semibold">
+                      {iosDevice ? `${iosDevice.name} — iOS & CarPlay Status` : 'No iPhone Connected'}
+                    </span>
                   </div>
-                )}
-                {iosMessage && <div className="mt-3 text-xs text-amber-300">{iosMessage}</div>}
-              </div>
+                  <p className="mt-2 text-xs leading-relaxed text-slate-300">
+                    {capabilities?.ios.limitationsSummary ??
+                      'Apple iOS restricts headless framebuffer mirroring, USB remote touch injection, and CarPlay UI automation.'}
+                  </p>
+                  {capabilities && capabilities.ios.missingTools.length > 0 && (
+                    <div className="mt-3 rounded-lg border border-slate-800 bg-slate-950 p-3">
+                      <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                        Missing Host Prerequisites
+                      </div>
+                      <ul className="mt-1.5 space-y-1 font-mono text-[11px] text-amber-200">
+                        {capabilities.ios.missingTools.map((tool) => (
+                          <li key={tool}>• {tool}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  {iosMessage && <div className="mt-3 text-xs text-amber-300">{iosMessage}</div>}
+                </div>
+              )}
             </div>
 
             <div className="grid grid-cols-2 gap-2 border-t border-slate-800 bg-slate-900/90 px-3.5 py-2 text-xs sm:grid-cols-4">
@@ -1059,8 +1144,10 @@ export function DeviceWorkspacePage({
                 <div className="truncate font-mono text-slate-200">{iosDevice?.serial ?? '—'}</div>
               </div>
               <div>
-                <div className="text-[10px] uppercase text-slate-500">iOS Version</div>
-                <div className="truncate font-mono text-slate-200">{iosDevice?.osVersion ?? '—'}</div>
+                <div className="text-[10px] uppercase text-slate-500">iOS / Model</div>
+                <div className="truncate font-mono text-slate-200">
+                  {iosDevice ? `${iosDevice.osVersion ?? '—'} · ${iosDevice.model}` : '—'}
+                </div>
               </div>
               <div>
                 <div className="text-[10px] uppercase text-slate-500">Trust / Pair</div>
@@ -1069,8 +1156,8 @@ export function DeviceWorkspacePage({
                 </div>
               </div>
               <div>
-                <div className="text-[10px] uppercase text-slate-500">Transport</div>
-                <div className="truncate font-mono uppercase text-slate-200">{iosDevice?.connectionType ?? '—'}</div>
+                <div className="text-[10px] uppercase text-slate-500">CarPlay ({carplayState?.transport ?? '—'})</div>
+                <div className="truncate font-mono text-cyan-300">{carplayState?.state ?? 'DISCONNECTED'}</div>
               </div>
             </div>
           </section>

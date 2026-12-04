@@ -16,6 +16,11 @@ import type {
   SessionComparisonResult,
   StartLogcatOptions
 } from '../../shared/types/diagnostics';
+import type {
+  CarPlayConnectionState,
+  CarPlayScenarioId,
+  IosAutomationActionRequest
+} from '../../shared/types/iosCarplay';
 import type { AdbService } from '../services/adb/adbService';
 import type { AndroidAppService } from '../services/android/androidAppService';
 import type { AndroidDeviceManager } from '../services/android/androidDeviceManager';
@@ -23,12 +28,18 @@ import type { AndroidDiagnosticsService } from '../services/android/androidDiagn
 import type { AndroidFileService } from '../services/android/androidFileService';
 import type { AndroidLogcatService } from '../services/android/androidLogcatService';
 import type { AndroidScreenService } from '../services/android/androidScreenService';
+import type { CarPlayScenarioService } from '../services/carplay/carplayScenarioService';
+import type { CarPlayService } from '../services/carplay/carplayService';
 import type { DeviceRegistry } from '../services/device/deviceRegistry';
 import type { CrashAnrAnalyzer } from '../services/diagnostics/crashAnrAnalyzer';
 import type { DiagnosticSessionService } from '../services/diagnostics/diagnosticSessionService';
 import type { DiagnosticStorageService } from '../services/diagnostics/diagnosticStorageService';
 import type { EventDetectionEngine } from '../services/diagnostics/eventDetectionEngine';
 import type { SessionComparisonService } from '../services/diagnostics/sessionComparisonService';
+import type { IOSAutomationService } from '../services/ios/iosAutomationService';
+import type { IOSDeviceService } from '../services/ios/iosDeviceService';
+import type { IOSDiagnosticsService } from '../services/ios/iosDiagnosticsService';
+import type { IOSScreenService } from '../services/ios/iosScreenService';
 import type { StructuredLogger } from '../services/logging/structuredLogger';
 import type { ScrcpyService } from '../services/scrcpy/scrcpyService';
 
@@ -41,6 +52,17 @@ function resolveAndroidSerial(registry: DeviceRegistry, deviceId: string): strin
     return deviceId.slice('android:'.length);
   }
   throw new Error(`Android device not found: ${deviceId}`);
+}
+
+function resolveIosUdid(registry: DeviceRegistry, deviceId: string): string {
+  const dev = registry.getDeviceById(deviceId);
+  if (dev && dev.platform === 'ios') {
+    return dev.serial;
+  }
+  if (deviceId.startsWith('ios:')) {
+    return deviceId.slice('ios:'.length);
+  }
+  throw new Error(`iOS device not found: ${deviceId}`);
 }
 
 export function registerIpcHandlers(deps: {
@@ -58,6 +80,12 @@ export function registerIpcHandlers(deps: {
   crashes: CrashAnrAnalyzer;
   sessions: DiagnosticSessionService;
   comparison: SessionComparisonService;
+  ios: IOSDeviceService;
+  iosScreen: IOSScreenService;
+  iosDiag: IOSDiagnosticsService;
+  iosAutomation: IOSAutomationService;
+  carplay: CarPlayService;
+  carplayScenarios: CarPlayScenarioService;
   logger: StructuredLogger;
 }): void {
   const {
@@ -75,6 +103,12 @@ export function registerIpcHandlers(deps: {
     crashes,
     sessions,
     comparison,
+    ios,
+    iosScreen,
+    iosDiag,
+    iosAutomation,
+    carplay,
+    carplayScenarios,
     logger
   } = deps;
 
@@ -442,8 +476,64 @@ export function registerIpcHandlers(deps: {
   ipcMain.handle(IPC_CHANNELS.UPDATE_DIAGNOSTIC_SETTINGS, (_event, patch: Partial<DiagnosticSettingsConfig>) => {
     const next = storage.updateSettings(patch);
     logcat.setMaxMemoryLogs(next.maxMemoryLogs);
+    carplay.setCustomTags(next.carplayCustomTags);
     return next;
   });
+
+  // Phase 4: iPhone, CarPlay & iOS Automation
+  ipcMain.handle(IPC_CHANNELS.PAIR_IOS_DEVICE, async (_event, deviceId: string) => {
+    const udid = resolveIosUdid(registry, deviceId);
+    const res = await ios.pairDevice(udid);
+    await registry.refreshAll();
+    return res;
+  });
+  ipcMain.handle(IPC_CHANNELS.GET_IOS_SCREEN_STATUS, (_event, deviceId: string) => {
+    const dev = registry.getDeviceById(deviceId);
+    return iosScreen.getVisualizationStatus(deviceId, Boolean(dev?.paired), dev?.connectionType);
+  });
+  ipcMain.handle(IPC_CHANNELS.SAVE_IOS_SCREENSHOT_AS, (_event, deviceId: string) =>
+    iosScreen.saveScreenshotWithDialog(resolveIosUdid(registry, deviceId))
+  );
+  ipcMain.handle(IPC_CHANNELS.START_IOS_SYSLOG, (_event, deviceId: string) =>
+    iosDiag.startSyslog(resolveIosUdid(registry, deviceId))
+  );
+  ipcMain.handle(IPC_CHANNELS.STOP_IOS_SYSLOG, (_event, deviceId: string) =>
+    iosDiag.stopSyslog(resolveIosUdid(registry, deviceId))
+  );
+  ipcMain.handle(IPC_CHANNELS.PULL_IOS_CRASH_REPORTS, (_event, deviceId: string) =>
+    iosDiag.pullCrashReports(resolveIosUdid(registry, deviceId))
+  );
+
+  ipcMain.handle(IPC_CHANNELS.GET_CARPLAY_STATE, () => carplay.getSnapshot());
+  ipcMain.handle(IPC_CHANNELS.RESET_CARPLAY_STATE, () => carplay.resetState());
+  ipcMain.handle(IPC_CHANNELS.SET_CARPLAY_MANUAL_HINT, (_event, state: CarPlayConnectionState, note?: string) =>
+    carplay.setManualHint(state, note)
+  );
+  ipcMain.handle(IPC_CHANNELS.LIST_CARPLAY_SCENARIOS, () => carplayScenarios.listScenarios());
+  ipcMain.handle(
+    IPC_CHANNELS.RUN_CARPLAY_SCENARIO,
+    (_event, scenarioId: CarPlayScenarioId, androidDeviceId?: string, iosDeviceId?: string) =>
+      carplayScenarios.runScenario(scenarioId, androidDeviceId, iosDeviceId)
+  );
+
+  ipcMain.handle(IPC_CHANNELS.GET_IOS_AUTOMATION_STATUS, (_event, wdaEndpoint?: string, appiumEndpoint?: string) => {
+    if (wdaEndpoint || appiumEndpoint) {
+      iosAutomation.configureEndpoints(wdaEndpoint ?? 'http://127.0.0.1:8100', appiumEndpoint ?? 'http://127.0.0.1:4723');
+      if (wdaEndpoint) iosScreen.setWdaEndpoint(wdaEndpoint);
+    }
+    return iosAutomation.getStatus();
+  });
+  ipcMain.handle(
+    IPC_CHANNELS.CONFIGURE_IOS_AUTOMATION_ENDPOINTS,
+    (_event, wdaEndpoint: string, appiumEndpoint: string) => {
+      iosAutomation.configureEndpoints(wdaEndpoint, appiumEndpoint);
+      iosScreen.setWdaEndpoint(wdaEndpoint);
+      return iosAutomation.getStatus();
+    }
+  );
+  ipcMain.handle(IPC_CHANNELS.EXEC_IOS_AUTOMATION_ACTION, (_event, req: IosAutomationActionRequest) =>
+    iosAutomation.executeAction(req)
+  );
 
   ipcMain.handle(IPC_CHANNELS.EXPORT_TEXT_FILE, async (_event, defaultName: string, content: string) => {
     const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
@@ -491,4 +581,8 @@ export function registerIpcHandlers(deps: {
   detector.on('detected', (ev) => broadcast(IPC_CHANNELS.EVENT_DIAGNOSTIC_EVENT, ev));
   crashes.on('crash', (cr) => broadcast(IPC_CHANNELS.EVENT_CRASH_DETECTED, cr));
   sessions.on('session-updated', (s) => broadcast(IPC_CHANNELS.EVENT_SESSION_UPDATED, s));
+  iosDiag.on('batch', (batch) => broadcast(IPC_CHANNELS.EVENT_IOS_SYSLOG_BATCH, batch));
+  iosDiag.on('status', (st) => broadcast(IPC_CHANNELS.EVENT_IOS_SYSLOG_STATUS, st));
+  carplay.on('state', (snap) => broadcast(IPC_CHANNELS.EVENT_CARPLAY_STATE, snap));
+  carplay.on('signal', (sig) => broadcast(IPC_CHANNELS.EVENT_CARPLAY_SIGNAL, sig));
 }

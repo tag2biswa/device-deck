@@ -12,12 +12,14 @@ import type {
 } from '../../../shared/types/services';
 import type { AndroidDeviceService } from '../android/androidDeviceService';
 import type { IOSDeviceService } from '../ios/iosDeviceService';
+import type { IOSScreenService } from '../ios/iosScreenService';
 import type { StructuredLogger } from '../logging/structuredLogger';
 import type { ScrcpyService } from '../scrcpy/scrcpyService';
 
 export class DeviceRegistry extends EventEmitter implements DeviceManagerService, ScreenCaptureService, FileTransferService {
   private readonly android: AndroidDeviceService;
   private readonly ios: IOSDeviceService;
+  private readonly iosScreen?: IOSScreenService;
   private readonly scrcpy: ScrcpyService;
   private readonly logger: StructuredLogger;
 
@@ -29,12 +31,14 @@ export class DeviceRegistry extends EventEmitter implements DeviceManagerService
   constructor(deps: {
     android: AndroidDeviceService;
     ios: IOSDeviceService;
+    iosScreen?: IOSScreenService;
     scrcpy: ScrcpyService;
     logger: StructuredLogger;
   }) {
     super();
     this.android = deps.android;
     this.ios = deps.ios;
+    this.iosScreen = deps.iosScreen;
     this.scrcpy = deps.scrcpy;
     this.logger = deps.logger;
   }
@@ -171,11 +175,17 @@ export class DeviceRegistry extends EventEmitter implements DeviceManagerService
     if (!dev) {
       throw new Error(`Device not found: ${deviceId}`);
     }
+    if (dev.platform === 'ios') {
+      if (!this.iosScreen) {
+        throw new Error('iOS screen service is not initialized.');
+      }
+      const res = await this.iosScreen.captureScreenshot(dev.serial);
+      this.logger.appendSystemLog('I', 'ScreenCapture', `Captured iOS PNG screenshot (${res.byteLength} bytes)`, deviceId);
+      return res;
+    }
+
     if (!dev.capabilities.screenCapture.supported) {
       throw new Error(dev.capabilities.screenCapture.reason ?? 'Screen capture is not supported for this device.');
-    }
-    if (dev.platform !== 'android') {
-      throw new Error('iOS screenshot requires libimobiledevice DDI support (scheduled in Phase 3).');
     }
 
     const buf = await this.android.capturePngBuffer(dev.serial);

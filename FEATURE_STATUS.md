@@ -11,7 +11,7 @@ Last Updated: 2026-12-04
 ## Phase 2: Android Head Unit Deep Integration — COMPLETE
 - [x] ADB Device Manager (USB/Wi-Fi pair, connect, disconnect, reconnect, server restart, copy serial)
 - [x] Embedded `scrcpy 5.0.1` H.264 WebCodecs `<canvas>` live mirroring, input injection, PNG screenshots, MP4 recording
-- [x] Dual-panel File Explorer (Local PC ↔ Android HU, symlink `/sdcard/` resolution, quoted remote paths, overwrite guard, cancel, history)
+- [x] Dual-panel File Explorer (Local PC ↔ Android HU, `/sdcard/` symlink dereference, quoted remote paths, overwrite guard, cancel, history)
 - [x] Application Manager (User/System/All packages, single/split APK install, launch, force-stop, clear-data, extract, uninstall)
 - [x] Device Hardware Diagnostics & Safe ADB Command Console
 
@@ -27,7 +27,16 @@ Last Updated: 2026-12-04
 - [x] Session & External Log Comparison Tool (priority/event/keyword deltas, new/missing errors, non-causation notice)
 - [x] Diagnostic Settings Panel (memory caps, artifact size limits, retention, default buffers, CarPlay OEM tags)
 
+## Phase 4: iPhone & Apple CarPlay Integration — CODE COMPLETE (Pending Physical iPhone / MFi CarPlay Hardware Verification)
+- [x] Technical feasibility classification (`docs/IOS_CARPLAY_FEASIBILITY.md`)
+- [x] `IOSDeviceService` multi-device USB/Wi-Fi discovery, metadata, trust validation & interactive pairing helper (`idevicepair`)
+- [x] `IOSDiagnosticsService` live `idevicesyslog` streaming (`ios:<udid>` provenance) & `idevicecrashreport` extraction
+- [x] `IOSScreenService` static PNG screenshot path (WDA / `idevicescreenshot` + DDI / `simctl`) separated from unsupported USB live mirroring
+- [x] `CarPlayService` 9-state lifecycle state machine (`observed` vs `inferred` evidence, USB/Wireless transport, custom OEM tags)
+- [x] Dual-Device Workspace upgraded with 3 independent connection pills (`HU ADB`, `iPhone USB`, `CarPlay`)
+- [x] `IphoneCarPlayPage` (iPhone Manager, CarPlay Monitor, Scenarios A–D runner, iOS Automation Foundation via WDA/Appium, Syslog & Crashes)
+- [x] `IOSAutomationService` with strict scope separation (`iphone-ui` vs unsupported `carplay-ui` vs `hu-carplay-display`)
+
 ## Remaining Future Phases (Not Started)
-- [ ] **Phase 4 / iPhone & CarPlay Companion Deepening**: Physical iPhone live syslog (`idevicesyslog`), screenshots, and dual-device synced capture
 - [ ] **Phase 5**: Cross-device Automation Studio & Manual Intervention Gates
 - [ ] **Phase 6**: Unified HTML / JSON Test Execution Reports

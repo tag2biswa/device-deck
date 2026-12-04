@@ -25,6 +25,13 @@ import type {
   SessionComparisonResult,
   StartLogcatOptions
 } from '../shared/types/diagnostics';
+import type {
+  CarPlayConnectionState,
+  CarPlayLifecycleSignal,
+  CarPlayScenarioId,
+  CarPlayStateSnapshot,
+  IosAutomationActionRequest
+} from '../shared/types/iosCarplay';
 
 function subscribe<T>(channel: string, callback: (payload: T) => void): () => void {
   const listener = (_event: Electron.IpcRendererEvent, payload: T): void => {
@@ -143,6 +150,29 @@ const api: AutolabDesktopApi = {
   updateDiagnosticSettings: (patch: Partial<DiagnosticSettingsConfig>) =>
     ipcRenderer.invoke(IPC_CHANNELS.UPDATE_DIAGNOSTIC_SETTINGS, patch),
 
+  // Phase 4: iPhone, CarPlay & iOS Automation
+  pairIosDevice: (deviceId: string) => ipcRenderer.invoke(IPC_CHANNELS.PAIR_IOS_DEVICE, deviceId),
+  getIosScreenStatus: (deviceId: string) => ipcRenderer.invoke(IPC_CHANNELS.GET_IOS_SCREEN_STATUS, deviceId),
+  saveIosScreenshotAs: (deviceId: string) => ipcRenderer.invoke(IPC_CHANNELS.SAVE_IOS_SCREENSHOT_AS, deviceId),
+  startIosSyslog: (deviceId: string) => ipcRenderer.invoke(IPC_CHANNELS.START_IOS_SYSLOG, deviceId),
+  stopIosSyslog: (deviceId: string) => ipcRenderer.invoke(IPC_CHANNELS.STOP_IOS_SYSLOG, deviceId),
+  pullIosCrashReports: (deviceId: string) => ipcRenderer.invoke(IPC_CHANNELS.PULL_IOS_CRASH_REPORTS, deviceId),
+
+  getCarPlayState: () => ipcRenderer.invoke(IPC_CHANNELS.GET_CARPLAY_STATE),
+  resetCarPlayState: () => ipcRenderer.invoke(IPC_CHANNELS.RESET_CARPLAY_STATE),
+  setCarPlayManualHint: (state: CarPlayConnectionState, note?: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.SET_CARPLAY_MANUAL_HINT, state, note),
+  listCarPlayScenarios: () => ipcRenderer.invoke(IPC_CHANNELS.LIST_CARPLAY_SCENARIOS),
+  runCarPlayScenario: (scenarioId: CarPlayScenarioId, androidDeviceId?: string, iosDeviceId?: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.RUN_CARPLAY_SCENARIO, scenarioId, androidDeviceId, iosDeviceId),
+
+  getIosAutomationStatus: (wdaEndpoint?: string, appiumEndpoint?: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.GET_IOS_AUTOMATION_STATUS, wdaEndpoint, appiumEndpoint),
+  configureIosAutomationEndpoints: (wdaEndpoint: string, appiumEndpoint: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.CONFIGURE_IOS_AUTOMATION_ENDPOINTS, wdaEndpoint, appiumEndpoint),
+  executeIosAutomationAction: (req: IosAutomationActionRequest) =>
+    ipcRenderer.invoke(IPC_CHANNELS.EXEC_IOS_AUTOMATION_ACTION, req),
+
   getRecentEvents: () => ipcRenderer.invoke(IPC_CHANNELS.GET_RECENT_EVENTS),
   getRecentLogs: () => ipcRenderer.invoke(IPC_CHANNELS.GET_RECENT_LOGS),
   clearLogs: () => ipcRenderer.invoke(IPC_CHANNELS.CLEAR_LOGS),
@@ -157,7 +187,11 @@ const api: AutolabDesktopApi = {
   onTransferProgress: (cb) => subscribe<TransferProgressEvent>(IPC_CHANNELS.EVENT_TRANSFER_PROGRESS, cb),
   onDiagnosticEvent: (cb) => subscribe<DetectedDiagnosticEvent>(IPC_CHANNELS.EVENT_DIAGNOSTIC_EVENT, cb),
   onCrashDetected: (cb) => subscribe<CrashAnrRecord>(IPC_CHANNELS.EVENT_CRASH_DETECTED, cb),
-  onSessionUpdated: (cb) => subscribe<DiagnosticSessionSummary | null>(IPC_CHANNELS.EVENT_SESSION_UPDATED, cb)
+  onSessionUpdated: (cb) => subscribe<DiagnosticSessionSummary | null>(IPC_CHANNELS.EVENT_SESSION_UPDATED, cb),
+  onIosSyslogBatch: (cb) => subscribe<LogcatBatchEvent>(IPC_CHANNELS.EVENT_IOS_SYSLOG_BATCH, cb),
+  onIosSyslogStatus: (cb) => subscribe<LogcatStatusEvent>(IPC_CHANNELS.EVENT_IOS_SYSLOG_STATUS, cb),
+  onCarPlayStateUpdated: (cb) => subscribe<CarPlayStateSnapshot>(IPC_CHANNELS.EVENT_CARPLAY_STATE, cb),
+  onCarPlaySignal: (cb) => subscribe<CarPlayLifecycleSignal>(IPC_CHANNELS.EVENT_CARPLAY_SIGNAL, cb)
 };
 
 contextBridge.exposeInMainWorld('autolab', api);

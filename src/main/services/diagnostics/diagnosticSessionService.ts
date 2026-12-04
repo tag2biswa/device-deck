@@ -13,6 +13,7 @@ import type {
   DiagnosticSessionSummary,
   DiagnosticTimelineItem
 } from '../../../shared/types/diagnostics';
+import type { CarPlayLifecycleSignal } from '../../../shared/types/iosCarplay';
 import type { AndroidDeviceService } from '../android/androidDeviceService';
 import type { AndroidLogcatService } from '../android/androidLogcatService';
 import type { DeviceRegistry } from '../device/deviceRegistry';
@@ -32,6 +33,7 @@ export class DiagnosticSessionService extends EventEmitter {
 
   private activeSession: DiagnosticSessionSummary | null = null;
   private liveLifecycleEvents: DeviceLifecycleEvent[] = [];
+  private liveCarPlaySignals: CarPlayLifecycleSignal[] = [];
 
   constructor(deps: {
     storage: DiagnosticStorageService;
@@ -65,8 +67,11 @@ export class DiagnosticSessionService extends EventEmitter {
 
   recordLogBatch(deviceId: string, entries: DiagnosticLogEntry[]): void {
     const settings = this.storage.getSettings();
+    const isRecording = Boolean(this.activeSession && this.activeSession.status === 'recording');
     const sessionId =
-      this.activeSession && this.activeSession.status === 'recording' && this.activeSession.deviceId === deviceId
+      isRecording &&
+      this.activeSession &&
+      (this.activeSession.deviceId === deviceId || deviceId.startsWith('ios:'))
         ? this.activeSession.id
         : undefined;
 
@@ -129,6 +134,27 @@ export class DiagnosticSessionService extends EventEmitter {
       title: `Device ${ev.kind}: ${ev.deviceName}`,
       note: ev.message,
       bookmarked: ev.kind === 'disconnected' || ev.kind === 'error'
+    };
+    this.storage.insertAnnotation(ann);
+    this.activeSession.annotationCount += 1;
+    this.storage.updateSession(this.activeSession);
+    this.emit('session-updated', this.getActiveSession());
+  }
+
+  recordCarPlaySignal(signal: CarPlayLifecycleSignal): void {
+    this.liveCarPlaySignals.unshift(signal);
+    if (this.liveCarPlaySignals.length > 300) this.liveCarPlaySignals.length = 300;
+
+    if (!this.activeSession || this.activeSession.status !== 'recording') return;
+    const ann: DiagnosticAnnotation = {
+      id: `ann-cp-${signal.id}`,
+      sessionId: this.activeSession.id,
+      timestamp: signal.timestamp.slice(11, 23),
+      deviceId: signal.sourceDeviceId,
+      title: `CarPlay [${signal.evidenceMode}/${signal.confidence}]: ${signal.fromState} -> ${signal.toState}`,
+      note: `${signal.description} (method: ${signal.detectionMethod})`,
+      bookmarked: signal.toState === 'CONNECTED' || signal.toState === 'CONNECTION_FAILED',
+      linkedLogId: signal.evidenceRef
     };
     this.storage.insertAnnotation(ann);
     this.activeSession.annotationCount += 1;
@@ -359,7 +385,10 @@ export class DiagnosticSessionService extends EventEmitter {
           title: ev.title,
           detail: ev.explanation,
           sourceEntryId: ev.sourceEntryId,
-          sessionId
+          sessionId,
+          confidence: ev.confidence ?? 'medium',
+          detectionMethod: ev.detectionMethod ?? ev.ruleId,
+          evidenceRef: ev.evidenceRef ?? ev.sourceEntryId
         });
       }
 
@@ -394,11 +423,13 @@ export class DiagnosticSessionService extends EventEmitter {
       }
 
       for (const ann of detail.annotations) {
+        const isCarPlay = ann.title.startsWith('CarPlay ');
+        const isDevice = ann.title.startsWith('Device ');
         items.push({
           id: `tl-${ann.id}`,
           timestamp: ann.timestamp,
-          kind: ann.title.startsWith('Device ') ? 'device-lifecycle' : 'annotation',
-          category: ann.title.startsWith('Device ') ? 'device' : 'annotation',
+          kind: isCarPlay ? 'carplay' : isDevice ? 'device-lifecycle' : 'annotation',
+          category: isCarPlay ? 'carplay' : isDevice ? 'device' : 'annotation',
           severity: ann.bookmarked ? 'warning' : 'info',
           deviceId: ann.deviceId ?? detail.deviceId,
           title: ann.title,
@@ -475,7 +506,26 @@ export class DiagnosticSessionService extends EventEmitter {
           severity: lc.kind === 'disconnected' || lc.kind === 'error' ? 'warning' : 'info',
           deviceId: lc.deviceId,
           title: `Device ${lc.kind}: ${lc.deviceName}`,
-          detail: lc.message
+          detail: lc.message,
+          detectionMethod: 'device-registry-poll',
+          confidence: 'high'
+        });
+      }
+
+      for (const cp of this.liveCarPlaySignals) {
+        items.push({
+          id: `tl-${cp.id}`,
+          timestamp: cp.timestamp.slice(11, 23),
+          kind: 'carplay',
+          category: 'carplay',
+          severity: cp.toState === 'CONNECTION_FAILED' ? 'error' : cp.toState === 'CONNECTED' ? 'info' : 'warning',
+          deviceId: cp.sourceDeviceId,
+          title: `CarPlay ${cp.fromState} -> ${cp.toState} (${cp.transport})`,
+          detail: `${cp.description} · [${cp.evidenceMode}, confidence: ${cp.confidence}]`,
+          sourceEntryId: cp.evidenceRef,
+          confidence: cp.confidence,
+          detectionMethod: cp.detectionMethod,
+          evidenceRef: cp.evidenceRef
         });
       }
 

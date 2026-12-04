@@ -4,6 +4,7 @@ import type { AndroidLogcatService } from '../services/android/androidLogcatServ
 import type { DeviceRegistry } from '../services/device/deviceRegistry';
 import type { DiagnosticSessionService } from '../services/diagnostics/diagnosticSessionService';
 import type { DiagnosticStorageService } from '../services/diagnostics/diagnosticStorageService';
+import type { IOSDiagnosticsService } from '../services/ios/iosDiagnosticsService';
 import type { StructuredLogger } from '../services/logging/structuredLogger';
 import type { ScrcpyService } from '../services/scrcpy/scrcpyService';
 
@@ -14,6 +15,7 @@ export class AppLifecycle {
   private readonly logger: StructuredLogger;
   private readonly sessions?: DiagnosticSessionService;
   private readonly storage?: DiagnosticStorageService;
+  private readonly iosDiag?: IOSDiagnosticsService;
 
   constructor(
     registry: DeviceRegistry,
@@ -21,7 +23,8 @@ export class AppLifecycle {
     logcat: AndroidLogcatService,
     logger: StructuredLogger,
     sessions?: DiagnosticSessionService,
-    storage?: DiagnosticStorageService
+    storage?: DiagnosticStorageService,
+    iosDiag?: IOSDiagnosticsService
   ) {
     this.registry = registry;
     this.scrcpy = scrcpy;
@@ -29,6 +32,7 @@ export class AppLifecycle {
     this.logger = logger;
     this.sessions = sessions;
     this.storage = storage;
+    this.iosDiag = iosDiag;
   }
 
   private createMainWindow(): BrowserWindow {
@@ -84,6 +88,7 @@ export class AppLifecycle {
       this.registry.stopMonitoring();
       this.scrcpy.cleanupAll();
       this.logcat.cleanupAll();
+      this.iosDiag?.cleanupAll();
       this.sessions?.stopSession();
       this.storage?.close();
       this.logger.appendSystemLog('I', 'AppLifecycle', 'AutoLab Workbench shutting down');

@@ -21,6 +21,7 @@ import { DashboardPage } from './features/dashboard/DashboardPage';
 import { DeviceManagerPage } from './features/device-manager/DeviceManagerPage';
 import { DeviceWorkspacePage } from './features/device-workspace/DeviceWorkspacePage';
 import { FileExplorerPage } from './features/file-explorer/FileExplorerPage';
+import { IphoneCarPlayPage } from './features/iphone/IphoneCarPlayPage';
 import { DiagnosticsPage } from './features/logcat/DiagnosticsPage';
 import { SettingsPage } from './features/settings/SettingsPage';
 import { useAutolab } from './hooks/useAutolab';
@@ -29,6 +30,7 @@ const SECTION_ICONS: Record<NavSectionId, typeof LayoutDashboard> = {
   dashboard: LayoutDashboard,
   workspace: Columns2,
   devices: Smartphone,
+  iphone: CarFront,
   files: FolderOpen,
   apps: Package,
   logs: Terminal,
@@ -64,7 +66,7 @@ export function App() {
           </div>
           <span className="text-sm font-bold tracking-tight">AutoLab Workbench</span>
           <span className="hidden text-xs text-slate-400 sm:inline">
-            Automotive Dual-Device Lab (Phase 3 Diagnostics)
+            Automotive Dual-Device Lab (Phase 4 iOS &amp; CarPlay)
           </span>
         </div>
 
@@ -181,6 +183,18 @@ export function App() {
               devices={devices}
               onRefresh={() => void refreshAll()}
               onSelectAndroid={(id) => setSelectedAndroidId(id)}
+              onOpenWorkspace={() => setActiveSection('workspace')}
+            />
+          )}
+
+          {activeSection === 'iphone' && (
+            <IphoneCarPlayPage
+              devices={devices}
+              androidDevice={androidDevice}
+              iosDevice={iosDevice}
+              capabilities={capabilities}
+              onSelectIos={(id) => setSelectedIosId(id || null)}
+              onRefresh={() => void refreshAll()}
               onOpenWorkspace={() => setActiveSection('workspace')}
             />
           )}

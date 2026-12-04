@@ -57,20 +57,20 @@ export const AUTOMOTIVE_SUB_PROFILES: AutomotiveSubProfile[] = [
   {
     id: 'cp-connectivity',
     domain: 'carplay',
-    name: 'CarPlay Pairing, USB & Wi-Fi',
-    description: 'Bluetooth handover, iAP2 authentication, USB role switch, and CarPlay Wi-Fi link',
-    keywords: ['CarPlay', 'iAP2', 'MFi', 'WirelessCarPlay', 'usb', 'host', 'ncm'],
-    tags: ['CarPlay', 'iAP2', 'ProjectionManager', 'CarLink'],
-    regexPattern: 'CarPlay|iAP2|MFi|CarLink|Projection|Wireless.*AP|usb.*accessory|host.*mode'
+    name: 'CarPlay Connect / Disconnect / Auth / USB / Wi-Fi / BT',
+    description: 'CarPlay session connect/disconnect, Bluetooth pairing, Wi-Fi link, USB host/MFi iAP2 authentication',
+    keywords: ['CarPlay', 'iAP2', 'MFi', 'WirelessCarPlay', 'usb', 'host', 'ncm', 'Bluetooth', 'wifi'],
+    tags: ['CarPlay', 'iAP2', 'ProjectionManager', 'CarLink', 'BluetoothAdapter', 'WifiP2p'],
+    regexPattern: 'CarPlay|iAP2|MFi|CarLink|Projection.*(connect|disconnect|auth)|Wireless.*AP|usb.*accessory|iAP2.*ident'
   },
   {
     id: 'cp-session-media',
     domain: 'carplay',
-    name: 'CarPlay Session, Audio & Display',
-    description: 'Projection session lifecycle, H.264 video stream, audio routing & teardown',
-    keywords: ['CarPlay', 'Projection', 'session', 'audio', 'display', 'AirPlay', 'RTSP'],
-    tags: ['CarPlay', 'CarAudio', 'DisplayManager', 'MediaRouter'],
-    regexPattern: 'CarPlay|AirPlay|RTSP|Projection.*(start|stop|connect|disconnect)|CarAudio|AudioFocus'
+    name: 'CarPlay Projection, Audio, Display, Navigation & Media',
+    description: 'Projection session lifecycle, video display stream, CarAudio routing, navigation focus & NowPlaying media',
+    keywords: ['CarPlay', 'Projection', 'session', 'audio', 'display', 'Navigation', 'Media', 'AirPlay', 'RTSP'],
+    tags: ['CarPlay', 'CarAudio', 'DisplayManager', 'MediaRouter', 'NavigationFocus'],
+    regexPattern: 'CarPlay|AirPlay|RTSP|Projection|CarAudio|AudioFocus|DisplayManager|NavigationFocus|NowPlaying|MediaSession'
   },
 
   // Android Auto

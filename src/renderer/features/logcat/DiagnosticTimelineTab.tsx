@@ -14,6 +14,8 @@ interface Props {
 
 const KIND_BADGE: Record<TimelineItemKind, string> = {
   log: 'bg-slate-800 text-slate-300',
+  'ios-syslog': 'bg-emerald-500/20 text-emerald-300',
+  carplay: 'bg-sky-500/20 text-sky-300',
   'device-lifecycle': 'bg-indigo-500/20 text-indigo-300',
   bluetooth: 'bg-blue-500/20 text-blue-300',
   projection: 'bg-cyan-500/20 text-cyan-300',
@@ -110,6 +112,8 @@ export function DiagnosticTimelineTab({
           className="ml-auto rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs"
         >
           <option value="ALL">All Categories</option>
+          <option value="carplay">CarPlay Lifecycle</option>
+          <option value="ios-syslog">iOS Syslog</option>
           <option value="bluetooth">Bluetooth</option>
           <option value="projection">Projection (CarPlay / AA)</option>
           <option value="usb">USB</option>
