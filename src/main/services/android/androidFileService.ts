@@ -15,6 +15,10 @@ import type { StructuredLogger } from '../logging/structuredLogger';
 
 const PROTECTED_ANDROID_PATHS = new Set(['/', '/sdcard', '/data', '/system', '/vendor', '/storage']);
 
+function quoteRemotePath(remotePath: string): string {
+  return `'${remotePath.replace(/'/g, `'\\''`)}'`;
+}
+
 interface ActiveTransfer {
   id: string;
   deviceId: string;
@@ -88,7 +92,9 @@ export class AndroidFileService extends EventEmitter {
 
   async listRemoteDir(serial: string, rawPath = '/sdcard'): Promise<{ path: string; entries: FileEntryItem[] }> {
     const targetPath = sanitizeAndroidPath(rawPath);
-    const out = await this.adb.runShellArgs(serial, ['ls', '-la', targetPath], 12000);
+    // Append trailing slash so symlinked roots like /sdcard dereference to directory contents
+    const lsTarget = targetPath === '/' ? '/' : `${targetPath}/`;
+    const out = await this.adb.runShellArgs(serial, ['ls', '-la', quoteRemotePath(lsTarget)], 12000);
     return {
       path: targetPath,
       entries: parseAndroidLsOutput(out, targetPath)
@@ -97,7 +103,7 @@ export class AndroidFileService extends EventEmitter {
 
   private async remoteExists(serial: string, remoteFile: string): Promise<boolean> {
     try {
-      const out = await this.adb.runShellArgs(serial, ['ls', '-d', remoteFile], 5000);
+      const out = await this.adb.runShellArgs(serial, ['ls', '-d', quoteRemotePath(remoteFile)], 5000);
       return out.trim().length > 0 && !/no such file/i.test(out);
     } catch {
       return false;
@@ -320,14 +326,14 @@ export class AndroidFileService extends EventEmitter {
     if (PROTECTED_ANDROID_PATHS.has(clean)) {
       return { ok: false, message: `Refusing to delete protected system path: ${clean}` };
     }
-    await this.adb.runShellArgs(serial, ['rm', '-rf', clean], 10000);
+    await this.adb.runShellArgs(serial, ['rm', '-rf', quoteRemotePath(clean)], 10000);
     this.logger.appendSystemLog('W', 'FileTransfer', `Deleted remote path ${clean}`, `android:${serial}`);
     return { ok: true, message: `Deleted ${clean}` };
   }
 
   async mkdirRemote(serial: string, remotePath: string): Promise<ActionResult> {
     const clean = sanitizeAndroidPath(remotePath);
-    await this.adb.runShellArgs(serial, ['mkdir', '-p', clean], 8000);
+    await this.adb.runShellArgs(serial, ['mkdir', '-p', quoteRemotePath(clean)], 8000);
     return { ok: true, message: `Created directory ${clean}`, outputPath: clean };
   }
 
@@ -337,7 +343,7 @@ export class AndroidFileService extends EventEmitter {
     if (PROTECTED_ANDROID_PATHS.has(src)) {
       return { ok: false, message: `Refusing to rename protected path: ${src}` };
     }
-    await this.adb.runShellArgs(serial, ['mv', src, dst], 8000);
+    await this.adb.runShellArgs(serial, ['mv', quoteRemotePath(src), quoteRemotePath(dst)], 8000);
     return { ok: true, message: `Renamed ${path.posix.basename(src)} -> ${path.posix.basename(dst)}` };
   }
 }

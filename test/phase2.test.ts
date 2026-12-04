@@ -87,3 +87,22 @@ test('AndroidFileService lists local directories and protects system paths', asy
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('AndroidFileService appends trailing slash for /sdcard symlink and quotes spaces in paths', async () => {
+  const capturedCalls: string[][] = [];
+  const mockAdb = {
+    runShellArgs: async (_serial: string, args: string[]) => {
+      capturedCalls.push(args);
+      return 'drwxr-xr-x 2 root root 4096 2026-12-04 08:20 Download\n';
+    }
+  } as unknown as AdbService;
+
+  const files = new AndroidFileService(mockAdb, new StructuredLogger());
+  const sdcard = await files.listRemoteDir('123', '/sdcard');
+  assert.equal(sdcard.path, '/sdcard');
+  assert.equal(sdcard.entries[0]?.name, 'Download');
+  assert.deepEqual(capturedCalls[0], ['ls', '-la', "'/sdcard/'"]);
+
+  await files.mkdirRemote('123', '/sdcard/My Test Folder');
+  assert.deepEqual(capturedCalls[1], ['mkdir', '-p', "'/sdcard/My Test Folder'"]);
+});
