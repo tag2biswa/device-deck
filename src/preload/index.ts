@@ -26,6 +26,11 @@ import type {
   StartLogcatOptions
 } from '../shared/types/diagnostics';
 import type {
+  TestSuite,
+  WorkflowDefinition,
+  WorkflowExecutionState
+} from '../shared/types/automation';
+import type {
   CarPlayConnectionState,
   CarPlayLifecycleSignal,
   CarPlayScenarioId,
@@ -173,6 +178,32 @@ const api: AutolabDesktopApi = {
   executeIosAutomationAction: (req: IosAutomationActionRequest) =>
     ipcRenderer.invoke(IPC_CHANNELS.EXEC_IOS_AUTOMATION_ACTION, req),
 
+  // Phase 5: Cross-Device Automation Engine & Studio
+  listTestSuites: () => ipcRenderer.invoke(IPC_CHANNELS.LIST_TEST_SUITES),
+  saveTestSuite: (suite: TestSuite) => ipcRenderer.invoke(IPC_CHANNELS.SAVE_TEST_SUITE, suite),
+  deleteTestSuite: (suiteId: string) => ipcRenderer.invoke(IPC_CHANNELS.DELETE_TEST_SUITE, suiteId),
+
+  listWorkflows: (suiteId?: string, query?: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.LIST_WORKFLOWS, suiteId, query),
+  saveWorkflow: (workflow: WorkflowDefinition) => ipcRenderer.invoke(IPC_CHANNELS.SAVE_WORKFLOW, workflow),
+  duplicateWorkflow: (workflowId: string) => ipcRenderer.invoke(IPC_CHANNELS.DUPLICATE_WORKFLOW, workflowId),
+  deleteWorkflow: (workflowId: string) => ipcRenderer.invoke(IPC_CHANNELS.DELETE_WORKFLOW, workflowId),
+  validateWorkflow: (rawJson: string) => ipcRenderer.invoke(IPC_CHANNELS.VALIDATE_WORKFLOW, rawJson),
+  importWorkflowFile: () => ipcRenderer.invoke(IPC_CHANNELS.IMPORT_WORKFLOW_FILE),
+  exportWorkflowFile: (workflowId: string) => ipcRenderer.invoke(IPC_CHANNELS.EXPORT_WORKFLOW_FILE, workflowId),
+
+  startWorkflowRun: (workflowId: string, overrides) =>
+    ipcRenderer.invoke(IPC_CHANNELS.START_WORKFLOW_RUN, workflowId, overrides),
+  pauseWorkflowRun: () => ipcRenderer.invoke(IPC_CHANNELS.PAUSE_WORKFLOW_RUN),
+  resumeWorkflowRun: () => ipcRenderer.invoke(IPC_CHANNELS.RESUME_WORKFLOW_RUN),
+  cancelWorkflowRun: () => ipcRenderer.invoke(IPC_CHANNELS.CANCEL_WORKFLOW_RUN),
+  resolveManualIntervention: (confirmed: boolean, note?: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.RESOLVE_MANUAL_INTERVENTION, confirmed, note),
+  getActiveExecution: () => ipcRenderer.invoke(IPC_CHANNELS.GET_ACTIVE_EXECUTION),
+  listExecutionHistory: (workflowId?: string) => ipcRenderer.invoke(IPC_CHANNELS.LIST_EXECUTION_HISTORY, workflowId),
+  getExecutionDetail: (runId: string) => ipcRenderer.invoke(IPC_CHANNELS.GET_EXECUTION_DETAIL, runId),
+  deleteExecutionRun: (runId: string) => ipcRenderer.invoke(IPC_CHANNELS.DELETE_EXECUTION_RUN, runId),
+
   getRecentEvents: () => ipcRenderer.invoke(IPC_CHANNELS.GET_RECENT_EVENTS),
   getRecentLogs: () => ipcRenderer.invoke(IPC_CHANNELS.GET_RECENT_LOGS),
   clearLogs: () => ipcRenderer.invoke(IPC_CHANNELS.CLEAR_LOGS),
@@ -191,7 +222,8 @@ const api: AutolabDesktopApi = {
   onIosSyslogBatch: (cb) => subscribe<LogcatBatchEvent>(IPC_CHANNELS.EVENT_IOS_SYSLOG_BATCH, cb),
   onIosSyslogStatus: (cb) => subscribe<LogcatStatusEvent>(IPC_CHANNELS.EVENT_IOS_SYSLOG_STATUS, cb),
   onCarPlayStateUpdated: (cb) => subscribe<CarPlayStateSnapshot>(IPC_CHANNELS.EVENT_CARPLAY_STATE, cb),
-  onCarPlaySignal: (cb) => subscribe<CarPlayLifecycleSignal>(IPC_CHANNELS.EVENT_CARPLAY_SIGNAL, cb)
+  onCarPlaySignal: (cb) => subscribe<CarPlayLifecycleSignal>(IPC_CHANNELS.EVENT_CARPLAY_SIGNAL, cb),
+  onExecutionUpdated: (cb) => subscribe<WorkflowExecutionState | null>(IPC_CHANNELS.EVENT_EXECUTION_UPDATED, cb)
 };
 
 contextBridge.exposeInMainWorld('autolab', api);

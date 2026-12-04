@@ -1,4 +1,3 @@
-import { BrowserWindow, dialog } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { ActionResult, AndroidAppAction, AndroidAppItem } from '../../../shared/types/device';
@@ -115,6 +114,7 @@ export class AndroidAppService {
       return { ok: false, message: 'No APK path available on device for this package.' };
     }
 
+    const { BrowserWindow, dialog } = await import('electron');
     const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
     const picked = await dialog.showSaveDialog(win, {
       defaultPath: `${pkg}.apk`,

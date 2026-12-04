@@ -11,12 +11,14 @@ import {
   Terminal,
   Workflow
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import type { WorkflowExecutionState } from '../shared/types/automation';
 import { NAV_SECTIONS } from '../shared/constants/navigation';
 import type { NavSectionId } from '../shared/types/device';
 import { Phase2Placeholder } from './components/Phase2Placeholder';
 import { StatusPill } from './components/StatusPill';
 import { AppManagerPage } from './features/app-manager/AppManagerPage';
+import { AutomationStudioPage } from './features/automation/AutomationStudioPage';
 import { DashboardPage } from './features/dashboard/DashboardPage';
 import { DeviceManagerPage } from './features/device-manager/DeviceManagerPage';
 import { DeviceWorkspacePage } from './features/device-workspace/DeviceWorkspacePage';
@@ -25,6 +27,7 @@ import { IphoneCarPlayPage } from './features/iphone/IphoneCarPlayPage';
 import { DiagnosticsPage } from './features/logcat/DiagnosticsPage';
 import { SettingsPage } from './features/settings/SettingsPage';
 import { useAutolab } from './hooks/useAutolab';
+import { getAutolabApi, hasAutolabBridge } from './services/autolabClient';
 
 const SECTION_ICONS: Record<NavSectionId, typeof LayoutDashboard> = {
   dashboard: LayoutDashboard,
@@ -41,6 +44,14 @@ const SECTION_ICONS: Record<NavSectionId, typeof LayoutDashboard> = {
 
 export function App() {
   const [activeSection, setActiveSection] = useState<NavSectionId>('dashboard');
+  const [activeExecution, setActiveExecution] = useState<WorkflowExecutionState | null>(null);
+
+  useEffect(() => {
+    if (!hasAutolabBridge()) return;
+    const api = getAutolabApi();
+    void api.getActiveExecution().then((st) => setActiveExecution(st));
+    return api.onExecutionUpdated((st) => setActiveExecution(st));
+  }, []);
   const {
     devices,
     capabilities,
@@ -66,7 +77,7 @@ export function App() {
           </div>
           <span className="text-sm font-bold tracking-tight">AutoLab Workbench</span>
           <span className="hidden text-xs text-slate-400 sm:inline">
-            Automotive Dual-Device Lab (Phase 4 iOS &amp; CarPlay)
+            Automotive Dual-Device Lab (Phase 5 Automation)
           </span>
         </div>
 
@@ -152,6 +163,29 @@ export function App() {
             </div>
           )}
 
+          {activeExecution?.activeManualIntervention && activeSection !== 'automation' && (
+            <div className="flex items-center justify-between gap-3 border-b border-amber-500/50 bg-amber-500/15 px-4 py-2 text-xs text-amber-100">
+              <span>
+                <strong>Automation Manual Gate ({activeExecution.workflowName}):</strong>{' '}
+                {activeExecution.activeManualIntervention.instruction}
+              </span>
+              <div className="flex shrink-0 gap-2">
+                <button
+                  onClick={() => void getAutolabApi().resolveManualIntervention(true)}
+                  className="rounded bg-emerald-600 px-2.5 py-1 font-semibold text-white"
+                >
+                  Confirm &amp; Resume
+                </button>
+                <button
+                  onClick={() => setActiveSection('automation')}
+                  className="rounded border border-amber-400/50 bg-slate-900 px-2.5 py-1 text-amber-200"
+                >
+                  Open Monitor
+                </button>
+              </div>
+            </div>
+          )}
+
           {activeSection === 'dashboard' && (
             <DashboardPage
               devices={devices}
@@ -212,15 +246,12 @@ export function App() {
           )}
 
           {activeSection === 'automation' && (
-            <Phase2Placeholder
-              title="Automation Studio"
-              phaseLabel="Scheduled for Phase 5"
-              description="Visual cross-device workflow builder with sequential/parallel steps, assertions, retries, and manual iOS gates."
-              plannedItems={[
-                'Android HU + iPhone Bluetooth pairing scenario',
-                'ADB tap, swipe, shell, and UIAutomator wait steps',
-                'Manual intervention gate for OS-restricted iOS prompts'
-              ]}
+            <AutomationStudioPage
+              androidDevice={androidDevice}
+              iosDevice={iosDevice}
+              activeExecution={activeExecution}
+              onExecutionStateChange={setActiveExecution}
+              onOpenWorkspace={() => setActiveSection('workspace')}
             />
           )}
 

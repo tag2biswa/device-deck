@@ -2,6 +2,8 @@ import { BrowserWindow, app } from 'electron';
 import path from 'node:path';
 import type { AndroidLogcatService } from '../services/android/androidLogcatService';
 import type { DeviceRegistry } from '../services/device/deviceRegistry';
+import type { AutomationEngine } from '../services/automation/automationEngine';
+import type { AutomationStorageService } from '../services/automation/automationStorage';
 import type { DiagnosticSessionService } from '../services/diagnostics/diagnosticSessionService';
 import type { DiagnosticStorageService } from '../services/diagnostics/diagnosticStorageService';
 import type { IOSDiagnosticsService } from '../services/ios/iosDiagnosticsService';
@@ -16,6 +18,8 @@ export class AppLifecycle {
   private readonly sessions?: DiagnosticSessionService;
   private readonly storage?: DiagnosticStorageService;
   private readonly iosDiag?: IOSDiagnosticsService;
+  private readonly automationEngine?: AutomationEngine;
+  private readonly automationStorage?: AutomationStorageService;
 
   constructor(
     registry: DeviceRegistry,
@@ -24,7 +28,9 @@ export class AppLifecycle {
     logger: StructuredLogger,
     sessions?: DiagnosticSessionService,
     storage?: DiagnosticStorageService,
-    iosDiag?: IOSDiagnosticsService
+    iosDiag?: IOSDiagnosticsService,
+    automationEngine?: AutomationEngine,
+    automationStorage?: AutomationStorageService
   ) {
     this.registry = registry;
     this.scrcpy = scrcpy;
@@ -33,6 +39,8 @@ export class AppLifecycle {
     this.sessions = sessions;
     this.storage = storage;
     this.iosDiag = iosDiag;
+    this.automationEngine = automationEngine;
+    this.automationStorage = automationStorage;
   }
 
   private createMainWindow(): BrowserWindow {
@@ -89,8 +97,10 @@ export class AppLifecycle {
       this.scrcpy.cleanupAll();
       this.logcat.cleanupAll();
       this.iosDiag?.cleanupAll();
+      this.automationEngine?.cancel('Application exiting');
       this.sessions?.stopSession();
       this.storage?.close();
+      this.automationStorage?.close();
       this.logger.appendSystemLog('I', 'AppLifecycle', 'AutoLab Workbench shutting down');
     });
   }

@@ -24,6 +24,7 @@ export const DEFAULT_DIAGNOSTIC_SETTINGS: DiagnosticSettingsConfig = {
 
 export class DiagnosticStorageService {
   private readonly db: DatabaseSync;
+  private closed = false;
   readonly dbPath: string;
   readonly sessionsDir: string;
 
@@ -150,7 +151,13 @@ export class DiagnosticStorageService {
     `);
   }
 
+  isClosed(): boolean {
+    return this.closed;
+  }
+
   close(): void {
+    if (this.closed) return;
+    this.closed = true;
     this.db.close();
   }
 

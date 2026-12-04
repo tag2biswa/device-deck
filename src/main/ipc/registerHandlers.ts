@@ -21,6 +21,7 @@ import type {
   CarPlayScenarioId,
   IosAutomationActionRequest
 } from '../../shared/types/iosCarplay';
+import type { TestSuite, WorkflowDefinition } from '../../shared/types/automation';
 import type { AdbService } from '../services/adb/adbService';
 import type { AndroidAppService } from '../services/android/androidAppService';
 import type { AndroidDeviceManager } from '../services/android/androidDeviceManager';
@@ -28,6 +29,10 @@ import type { AndroidDiagnosticsService } from '../services/android/androidDiagn
 import type { AndroidFileService } from '../services/android/androidFileService';
 import type { AndroidLogcatService } from '../services/android/androidLogcatService';
 import type { AndroidScreenService } from '../services/android/androidScreenService';
+import type { AutomationEngine } from '../services/automation/automationEngine';
+import type { AutomationStorageService } from '../services/automation/automationStorage';
+import type { EvidenceCollector } from '../services/automation/evidenceCollector';
+import type { WorkflowParser } from '../services/automation/workflowParser';
 import type { CarPlayScenarioService } from '../services/carplay/carplayScenarioService';
 import type { CarPlayService } from '../services/carplay/carplayService';
 import type { DeviceRegistry } from '../services/device/deviceRegistry';
@@ -86,6 +91,10 @@ export function registerIpcHandlers(deps: {
   iosAutomation: IOSAutomationService;
   carplay: CarPlayService;
   carplayScenarios: CarPlayScenarioService;
+  automationStorage: AutomationStorageService;
+  automationEngine: AutomationEngine;
+  workflowParser: WorkflowParser;
+  evidenceCollector: EvidenceCollector;
   logger: StructuredLogger;
 }): void {
   const {
@@ -109,6 +118,10 @@ export function registerIpcHandlers(deps: {
     iosAutomation,
     carplay,
     carplayScenarios,
+    automationStorage,
+    automationEngine,
+    workflowParser,
+    evidenceCollector,
     logger
   } = deps;
 
@@ -535,6 +548,90 @@ export function registerIpcHandlers(deps: {
     iosAutomation.executeAction(req)
   );
 
+  // Phase 5: Cross-Device Automation Engine & Studio
+  ipcMain.handle(IPC_CHANNELS.LIST_TEST_SUITES, () => automationStorage.listSuites());
+  ipcMain.handle(IPC_CHANNELS.SAVE_TEST_SUITE, (_event, suite: TestSuite) => automationStorage.saveSuite(suite));
+  ipcMain.handle(IPC_CHANNELS.DELETE_TEST_SUITE, (_event, suiteId: string) => {
+    automationStorage.deleteSuite(suiteId);
+    return { ok: true, message: `Deleted test suite ${suiteId}` };
+  });
+
+  ipcMain.handle(IPC_CHANNELS.LIST_WORKFLOWS, (_event, suiteId?: string, query?: string) =>
+    automationStorage.listWorkflows(suiteId, query)
+  );
+  ipcMain.handle(IPC_CHANNELS.SAVE_WORKFLOW, (_event, workflow: WorkflowDefinition) => {
+    const validated = workflowParser.validateDefinition(workflow);
+    if (validated.valid && validated.workflow) {
+      automationStorage.saveWorkflow(validated.workflow);
+    }
+    return validated;
+  });
+  ipcMain.handle(IPC_CHANNELS.DUPLICATE_WORKFLOW, (_event, workflowId: string) =>
+    automationStorage.duplicateWorkflow(workflowId)
+  );
+  ipcMain.handle(IPC_CHANNELS.DELETE_WORKFLOW, (_event, workflowId: string) => {
+    automationStorage.deleteWorkflow(workflowId);
+    return { ok: true, message: `Deleted workflow ${workflowId}` };
+  });
+  ipcMain.handle(IPC_CHANNELS.VALIDATE_WORKFLOW, (_event, rawJson: string) =>
+    workflowParser.parseAndValidateJson(rawJson)
+  );
+  ipcMain.handle(IPC_CHANNELS.IMPORT_WORKFLOW_FILE, async () => {
+    const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+    const picked = await dialog.showOpenDialog(win, {
+      title: 'Import AutoLab Workflow JSON',
+      properties: ['openFile'],
+      filters: [{ name: 'Workflow JSON', extensions: ['json'] }]
+    });
+    if (picked.canceled || picked.filePaths.length === 0) {
+      return { valid: false, errors: ['Import cancelled.'] };
+    }
+    const raw = fs.readFileSync(picked.filePaths[0], 'utf8');
+    const res = workflowParser.parseAndValidateJson(raw);
+    if (res.valid && res.workflow) {
+      res.workflow.id = `wf-imp-${Date.now()}`;
+      res.workflow.isBuiltin = false;
+      res.workflow = automationStorage.saveWorkflow(res.workflow);
+    }
+    return res;
+  });
+  ipcMain.handle(IPC_CHANNELS.EXPORT_WORKFLOW_FILE, async (_event, workflowId: string) => {
+    const wf = automationStorage.getWorkflow(workflowId);
+    if (!wf) return { ok: false, message: 'Workflow not found.' };
+    const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+    const picked = await dialog.showSaveDialog(win, {
+      defaultPath: `${wf.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.autolab-workflow.json`,
+      filters: [{ name: 'JSON', extensions: ['json'] }]
+    });
+    if (picked.canceled || !picked.filePath) return { ok: false, message: 'Export cancelled.' };
+    fs.writeFileSync(picked.filePath, JSON.stringify(wf, null, 2), 'utf8');
+    return { ok: true, message: `Exported workflow to ${path.basename(picked.filePath)}`, outputPath: picked.filePath };
+  });
+
+  ipcMain.handle(
+    IPC_CHANNELS.START_WORKFLOW_RUN,
+    (_event, workflowId: string, overrides?: { androidDeviceId?: string; iosDeviceId?: string; variables?: Record<string, string> }) =>
+      automationEngine.startWorkflowRun(workflowId, overrides)
+  );
+  ipcMain.handle(IPC_CHANNELS.PAUSE_WORKFLOW_RUN, () => automationEngine.pause());
+  ipcMain.handle(IPC_CHANNELS.RESUME_WORKFLOW_RUN, () => automationEngine.resume());
+  ipcMain.handle(IPC_CHANNELS.CANCEL_WORKFLOW_RUN, () => automationEngine.cancel());
+  ipcMain.handle(IPC_CHANNELS.RESOLVE_MANUAL_INTERVENTION, (_event, confirmed: boolean, note?: string) =>
+    automationEngine.resolveManualIntervention(confirmed, note)
+  );
+  ipcMain.handle(IPC_CHANNELS.GET_ACTIVE_EXECUTION, () => automationEngine.getActiveExecution());
+  ipcMain.handle(IPC_CHANNELS.LIST_EXECUTION_HISTORY, (_event, workflowId?: string) =>
+    automationEngine.listExecutionHistory(workflowId)
+  );
+  ipcMain.handle(IPC_CHANNELS.GET_EXECUTION_DETAIL, (_event, runId: string) =>
+    automationEngine.getExecutionDetail(runId)
+  );
+  ipcMain.handle(IPC_CHANNELS.DELETE_EXECUTION_RUN, (_event, runId: string) => {
+    automationStorage.deleteExecutionRun(runId);
+    evidenceCollector.removeRunArtifacts(runId);
+    return { ok: true, message: `Deleted execution run ${runId}` };
+  });
+
   ipcMain.handle(IPC_CHANNELS.EXPORT_TEXT_FILE, async (_event, defaultName: string, content: string) => {
     const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
     const picked = await dialog.showSaveDialog(win, {
@@ -585,4 +682,5 @@ export function registerIpcHandlers(deps: {
   iosDiag.on('status', (st) => broadcast(IPC_CHANNELS.EVENT_IOS_SYSLOG_STATUS, st));
   carplay.on('state', (snap) => broadcast(IPC_CHANNELS.EVENT_CARPLAY_STATE, snap));
   carplay.on('signal', (sig) => broadcast(IPC_CHANNELS.EVENT_CARPLAY_SIGNAL, sig));
+  automationEngine.on('execution-updated', (execState) => broadcast(IPC_CHANNELS.EVENT_EXECUTION_UPDATED, execState));
 }

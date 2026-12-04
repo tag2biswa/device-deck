@@ -1,4 +1,3 @@
-import { BrowserWindow, dialog } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { ActionResult, AndroidInputPayload, ScrcpyMirrorOptions, ScreenCaptureResult } from '../../../shared/types/device';
@@ -27,6 +26,7 @@ export class AndroidScreenService {
 
   async saveScreenshotWithDialog(serial: string): Promise<ActionResult> {
     const buf = await this.android.capturePngBuffer(serial);
+    const { BrowserWindow, dialog } = await import('electron');
     const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
     const safeSerial = serial.replace(/[^a-zA-Z0-9_-]/g, '_');
     const result = await dialog.showSaveDialog(win, {
@@ -54,6 +54,7 @@ export class AndroidScreenService {
   }
 
   async startRecordingWithDialog(serial: string, options?: ScrcpyMirrorOptions): Promise<ActionResult> {
+    const { BrowserWindow, dialog } = await import('electron');
     const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
     const result = await dialog.showSaveDialog(win, {
       defaultPath: this.scrcpy.getDefaultRecordingPath(serial),

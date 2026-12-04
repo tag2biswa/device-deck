@@ -104,6 +104,29 @@ export const IPC_CHANNELS = {
   CONFIGURE_IOS_AUTOMATION_ENDPOINTS: 'autolab:configure-ios-automation-endpoints',
   EXEC_IOS_AUTOMATION_ACTION: 'autolab:exec-ios-automation-action',
 
+  // Phase 5: Cross-Device Automation Engine & Studio
+  LIST_TEST_SUITES: 'autolab:list-test-suites',
+  SAVE_TEST_SUITE: 'autolab:save-test-suite',
+  DELETE_TEST_SUITE: 'autolab:delete-test-suite',
+
+  LIST_WORKFLOWS: 'autolab:list-workflows',
+  SAVE_WORKFLOW: 'autolab:save-workflow',
+  DUPLICATE_WORKFLOW: 'autolab:duplicate-workflow',
+  DELETE_WORKFLOW: 'autolab:delete-workflow',
+  VALIDATE_WORKFLOW: 'autolab:validate-workflow',
+  IMPORT_WORKFLOW_FILE: 'autolab:import-workflow-file',
+  EXPORT_WORKFLOW_FILE: 'autolab:export-workflow-file',
+
+  START_WORKFLOW_RUN: 'autolab:start-workflow-run',
+  PAUSE_WORKFLOW_RUN: 'autolab:pause-workflow-run',
+  RESUME_WORKFLOW_RUN: 'autolab:resume-workflow-run',
+  CANCEL_WORKFLOW_RUN: 'autolab:cancel-workflow-run',
+  RESOLVE_MANUAL_INTERVENTION: 'autolab:resolve-manual-intervention',
+  GET_ACTIVE_EXECUTION: 'autolab:get-active-execution',
+  LIST_EXECUTION_HISTORY: 'autolab:list-execution-history',
+  GET_EXECUTION_DETAIL: 'autolab:get-execution-detail',
+  DELETE_EXECUTION_RUN: 'autolab:delete-execution-run',
+
   // Workbench logs & events
   GET_RECENT_EVENTS: 'autolab:get-recent-events',
   GET_RECENT_LOGS: 'autolab:get-recent-logs',
@@ -124,5 +147,6 @@ export const IPC_CHANNELS = {
   EVENT_IOS_SYSLOG_BATCH: 'autolab:event:ios-syslog-batch',
   EVENT_IOS_SYSLOG_STATUS: 'autolab:event:ios-syslog-status',
   EVENT_CARPLAY_STATE: 'autolab:event:carplay-state',
-  EVENT_CARPLAY_SIGNAL: 'autolab:event:carplay-signal'
+  EVENT_CARPLAY_SIGNAL: 'autolab:event:carplay-signal',
+  EVENT_EXECUTION_UPDATED: 'autolab:event:execution-updated'
 } as const;

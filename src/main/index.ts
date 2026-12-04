@@ -8,6 +8,13 @@ import { AndroidDiagnosticsService } from './services/android/androidDiagnostics
 import { AndroidFileService } from './services/android/androidFileService';
 import { AndroidLogcatService } from './services/android/androidLogcatService';
 import { AndroidScreenService } from './services/android/androidScreenService';
+import { AssertionEngine } from './services/automation/assertionEngine';
+import { AutomationEngine } from './services/automation/automationEngine';
+import { AutomationStorageService } from './services/automation/automationStorage';
+import { DeviceActionDispatcher } from './services/automation/deviceActionDispatcher';
+import { EvidenceCollector } from './services/automation/evidenceCollector';
+import { ManualInterventionService } from './services/automation/executionHelpers';
+import { WorkflowParser } from './services/automation/workflowParser';
 import { CarPlayScenarioService } from './services/carplay/carplayScenarioService';
 import { CarPlayService } from './services/carplay/carplayService';
 import { DeviceRegistry } from './services/device/deviceRegistry';
@@ -64,6 +71,48 @@ const carplayScenarios = new CarPlayScenarioService({
   iosDiag
 });
 
+// Phase 5 Cross-Device Automation Engine
+const automationStorage = new AutomationStorageService();
+const workflowParser = new WorkflowParser();
+const evidenceCollector = new EvidenceCollector();
+const manualService = new ManualInterventionService();
+const assertionEngine = new AssertionEngine({
+  registry,
+  deviceManager,
+  apps,
+  diagnostics,
+  logcat,
+  carplay,
+  iosAutomation
+});
+const actionDispatcher = new DeviceActionDispatcher({
+  registry,
+  deviceManager,
+  screen,
+  files,
+  apps,
+  logcat,
+  diagnostics,
+  ios,
+  iosScreen,
+  iosDiag,
+  iosAutomation,
+  carplay,
+  sessions,
+  evidenceCollector,
+  manualService
+});
+const automationEngine = new AutomationEngine({
+  storage: automationStorage,
+  registry,
+  dispatcher: actionDispatcher,
+  assertions: assertionEngine,
+  evidenceCollector,
+  manualService,
+  carplay,
+  logger
+});
+
 logcat.on('batch', (batch) => {
   sessions.recordLogBatch(batch.deviceId, batch.entries);
   carplay.processLogBatch(batch.deviceId, batch.entries);
@@ -113,8 +162,22 @@ registerIpcHandlers({
   iosAutomation,
   carplay,
   carplayScenarios,
+  automationStorage,
+  automationEngine,
+  workflowParser,
+  evidenceCollector,
   logger
 });
 
-const lifecycle = new AppLifecycle(registry, scrcpy, logcat, logger, sessions, storage, iosDiag);
+const lifecycle = new AppLifecycle(
+  registry,
+  scrcpy,
+  logcat,
+  logger,
+  sessions,
+  storage,
+  iosDiag,
+  automationEngine,
+  automationStorage
+);
 lifecycle.init();

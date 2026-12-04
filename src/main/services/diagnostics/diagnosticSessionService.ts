@@ -66,6 +66,7 @@ export class DiagnosticSessionService extends EventEmitter {
   }
 
   recordLogBatch(deviceId: string, entries: DiagnosticLogEntry[]): void {
+    if (this.storage.isClosed()) return;
     const settings = this.storage.getSettings();
     const isRecording = Boolean(this.activeSession && this.activeSession.status === 'recording');
     const sessionId =

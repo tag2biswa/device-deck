@@ -147,6 +147,13 @@ export class AndroidLogcatService extends EventEmitter {
       }
     });
 
+    child.on('error', (err) => {
+      clearInterval(timer);
+      this.sessions.delete(serial);
+      this.logger.appendSystemLog('E', 'LogcatService', err.message, deviceId);
+      this.emit('status', { deviceId, active: false, error: err.message });
+    });
+
     child.on('close', () => {
       clearInterval(timer);
       flush();

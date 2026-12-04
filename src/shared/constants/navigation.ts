@@ -3,7 +3,7 @@ import type { NavSectionId } from '../types/device';
 export interface NavSectionMeta {
   id: NavSectionId;
   label: string;
-  phase: 1 | 2 | 3 | 4;
+  phase: 1 | 2 | 3 | 4 | 5;
   description: string;
 }
 
@@ -20,7 +20,12 @@ export const NAV_SECTIONS: NavSectionMeta[] = [
     phase: 3,
     description: 'Live Log Analyzer, Automotive Events, Timeline, Crashes, Sessions & Comparison'
   },
-  { id: 'automation', label: 'Automation Studio', phase: 2, description: 'Planned in Phase 5 — Cross-device workflows' },
+  {
+    id: 'automation',
+    label: 'Automation Studio',
+    phase: 5,
+    description: 'Cross-device workflows, Bluetooth pairing, CarPlay templates & live execution monitor'
+  },
   { id: 'reports', label: 'Test Reports', phase: 2, description: 'Planned in Phase 6 — HTML/JSON artifact reports' },
   { id: 'settings', label: 'Settings', phase: 1, description: 'Toolchain status & environment configuration' }
 ];

@@ -51,6 +51,12 @@
 - [Phase 4 CarPlay Architecture](docs/CARPLAY_ARCHITECTURE.md)
 - [Phase 4 CarPlay Test Scenarios](docs/CARPLAY_TEST_SCENARIOS.md)
 - [Phase 4 Test Results](docs/PHASE4_TEST_RESULTS.md)
+- [Phase 5 Automation Architecture](docs/AUTOMATION_ARCHITECTURE.md)
+- [Workflow JSON Schema v1.0](docs/WORKFLOW_SCHEMA.md)
+- [Automation Action Catalog](docs/AUTOMATION_ACTION_CATALOG.md)
+- [Bluetooth Pairing Automation](docs/BLUETOOTH_AUTOMATION.md)
+- [CarPlay Automation Templates](docs/CARPLAY_AUTOMATION.md)
+- [Phase 5 Test Results](docs/PHASE5_TEST_RESULTS.md)
 
 ---
 

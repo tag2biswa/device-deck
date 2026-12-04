@@ -37,6 +37,13 @@ Last Updated: 2026-12-04
 - [x] `IphoneCarPlayPage` (iPhone Manager, CarPlay Monitor, Scenarios A–D runner, iOS Automation Foundation via WDA/Appium, Syslog & Crashes)
 - [x] `IOSAutomationService` with strict scope separation (`iphone-ui` vs unsupported `carplay-ui` vs `hu-carplay-display`)
 
+## Phase 5: Cross-Device Automation Engine — COMPLETE (Android HU E2E Verified; Full Dual-Device Pending iPhone)
+- [x] Standalone Main-Process `AutomationEngine` + `ActionRegistry` (50+ typed actions) + `DeviceActionDispatcher` (delegating strictly via device adapters)
+- [x] `WorkflowParser` versioned JSON schema (`1.0`, `0.9` migration, unique step IDs, script/eval rejection)
+- [x] Sequential, Parallel (`parallelGroup`), Conditional (`ConditionEvaluator`), Retry (`RetryManager`), Timeout (`TimeoutManager`), Variables & Manual Intervention (`ManualInterventionService`) execution modes
+- [x] 14-type `AssertionEngine` ensuring unavailable checks never report as passing
+- [x] Built-in HU ↔ iPhone Bluetooth Pairing (`wf-builtin-bt-pairing`), CarPlay Scenarios A–D templates, and HU Smoke workflow (`wf-builtin-hu-smoke`)
+- [x] Visual **Automation Studio** (Suites/Test Cases CRUD, Search, Drag-and-Drop reordering, Action Palette, Step/Assertion/Variable editor, JSON Import/Export, Live Execution Monitor surviving tab switches, and SQLite Execution History + artifact folders)
+
 ## Remaining Future Phases (Not Started)
-- [ ] **Phase 5**: Cross-device Automation Studio & Manual Intervention Gates
-- [ ] **Phase 6**: Unified HTML / JSON Test Execution Reports
+- [ ] **Phase 6**: Unified HTML / JSON Test Execution Reports & Summary Dashboards

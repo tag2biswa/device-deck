@@ -15,6 +15,13 @@ import type {
 } from './diagnostics';
 
 import type {
+  ExecutionRunSummary,
+  TestSuite,
+  WorkflowDefinition,
+  WorkflowExecutionState,
+  WorkflowValidationResult
+} from './automation';
+import type {
   CarPlayLifecycleSignal,
   CarPlayScenarioDefinition,
   CarPlayScenarioExecutionResult,
@@ -415,6 +422,32 @@ export interface AutolabDesktopApi {
   configureIosAutomationEndpoints: (wdaEndpoint: string, appiumEndpoint: string) => Promise<IosAutomationStatus>;
   executeIosAutomationAction: (req: IosAutomationActionRequest) => Promise<IosAutomationActionResult>;
 
+  // Phase 5: Cross-Device Automation Engine & Studio
+  listTestSuites: () => Promise<TestSuite[]>;
+  saveTestSuite: (suite: TestSuite) => Promise<TestSuite[]>;
+  deleteTestSuite: (suiteId: string) => Promise<ActionResult>;
+
+  listWorkflows: (suiteId?: string, query?: string) => Promise<WorkflowDefinition[]>;
+  saveWorkflow: (workflow: WorkflowDefinition) => Promise<WorkflowValidationResult>;
+  duplicateWorkflow: (workflowId: string) => Promise<WorkflowDefinition>;
+  deleteWorkflow: (workflowId: string) => Promise<ActionResult>;
+  validateWorkflow: (rawJson: string) => Promise<WorkflowValidationResult>;
+  importWorkflowFile: () => Promise<WorkflowValidationResult>;
+  exportWorkflowFile: (workflowId: string) => Promise<ActionResult>;
+
+  startWorkflowRun: (
+    workflowId: string,
+    overrides?: { androidDeviceId?: string; iosDeviceId?: string; variables?: Record<string, string> }
+  ) => Promise<WorkflowExecutionState>;
+  pauseWorkflowRun: () => Promise<WorkflowExecutionState | null>;
+  resumeWorkflowRun: () => Promise<WorkflowExecutionState | null>;
+  cancelWorkflowRun: () => Promise<WorkflowExecutionState | null>;
+  resolveManualIntervention: (confirmed: boolean, note?: string) => Promise<WorkflowExecutionState | null>;
+  getActiveExecution: () => Promise<WorkflowExecutionState | null>;
+  listExecutionHistory: (workflowId?: string) => Promise<ExecutionRunSummary[]>;
+  getExecutionDetail: (runId: string) => Promise<WorkflowExecutionState | null>;
+  deleteExecutionRun: (runId: string) => Promise<ActionResult>;
+
   getRecentEvents: () => Promise<DeviceLifecycleEvent[]>;
   getRecentLogs: () => Promise<DiagnosticLogEntry[]>;
   clearLogs: () => Promise<void>;
@@ -434,4 +467,5 @@ export interface AutolabDesktopApi {
   onIosSyslogStatus: (cb: (status: LogcatStatusEvent) => void) => () => void;
   onCarPlayStateUpdated: (cb: (snapshot: CarPlayStateSnapshot) => void) => () => void;
   onCarPlaySignal: (cb: (signal: CarPlayLifecycleSignal) => void) => () => void;
+  onExecutionUpdated: (cb: (state: WorkflowExecutionState | null) => void) => () => void;
 }
