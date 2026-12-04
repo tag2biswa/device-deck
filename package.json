@@ -13,7 +13,7 @@
     "build": "npm run typecheck && npm run build:main && npm run build:renderer",
     "dev": "npm run build:main && concurrently -n RENDERER,ELECTRON -c cyan,green \"vite\" \"AUTOLAB_DEV_URL=http://127.0.0.1:5173 node scripts/launch-electron.mjs .\"",
     "start": "npm run build && node scripts/launch-electron.mjs .",
-    "test": "esbuild test/phase1.test.ts --bundle --platform=node --format=cjs --outfile=dist-electron/test/phase1.test.cjs && node --test dist-electron/test/phase1.test.cjs"
+    "test": "esbuild test/phase1.test.ts --bundle --platform=node --format=cjs --outfile=dist-electron/test/phase1.test.cjs && esbuild test/phase2.test.ts --bundle --platform=node --format=cjs --outfile=dist-electron/test/phase2.test.cjs && node --test dist-electron/test/*.test.cjs"
   },
   "dependencies": {
     "lucide-react": "^0.475.0",

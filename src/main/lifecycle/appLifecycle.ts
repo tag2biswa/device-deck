@@ -1,5 +1,6 @@
 import { BrowserWindow, app } from 'electron';
 import path from 'node:path';
+import type { AndroidLogcatService } from '../services/android/androidLogcatService';
 import type { DeviceRegistry } from '../services/device/deviceRegistry';
 import type { StructuredLogger } from '../services/logging/structuredLogger';
 import type { ScrcpyService } from '../services/scrcpy/scrcpyService';
@@ -7,19 +8,26 @@ import type { ScrcpyService } from '../services/scrcpy/scrcpyService';
 export class AppLifecycle {
   private readonly registry: DeviceRegistry;
   private readonly scrcpy: ScrcpyService;
+  private readonly logcat: AndroidLogcatService;
   private readonly logger: StructuredLogger;
 
-  constructor(registry: DeviceRegistry, scrcpy: ScrcpyService, logger: StructuredLogger) {
+  constructor(
+    registry: DeviceRegistry,
+    scrcpy: ScrcpyService,
+    logcat: AndroidLogcatService,
+    logger: StructuredLogger
+  ) {
     this.registry = registry;
     this.scrcpy = scrcpy;
+    this.logcat = logcat;
     this.logger = logger;
   }
 
   private createMainWindow(): BrowserWindow {
     const preloadPath = path.resolve(__dirname, '../preload/index.cjs');
     const win = new BrowserWindow({
-      width: 1500,
-      height: 940,
+      width: 1540,
+      height: 960,
       minWidth: 1140,
       minHeight: 720,
       title: 'AutoLab Workbench',
@@ -67,6 +75,7 @@ export class AppLifecycle {
     app.on('will-quit', () => {
       this.registry.stopMonitoring();
       this.scrcpy.cleanupAll();
+      this.logcat.cleanupAll();
       this.logger.appendSystemLog('I', 'AppLifecycle', 'AutoLab Workbench shutting down');
     });
   }

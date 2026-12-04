@@ -2,18 +2,64 @@ export const IPC_CHANNELS = {
   GET_CAPABILITIES: 'autolab:get-capabilities',
   LIST_DEVICES: 'autolab:list-devices',
   REFRESH_DEVICES: 'autolab:refresh-devices',
+
+  // ADB server & device management
+  RESTART_ADB_SERVER: 'autolab:restart-adb-server',
   CONNECT_ANDROID_WIFI: 'autolab:connect-android-wifi',
+  PAIR_ANDROID_WIFI: 'autolab:pair-android-wifi',
   DISCONNECT_ANDROID_WIFI: 'autolab:disconnect-android-wifi',
+  RECONNECT_ANDROID_DEVICE: 'autolab:reconnect-android-device',
+
+  // Mirroring, recording & input
   CAPTURE_SCREENSHOT: 'autolab:capture-screenshot',
+  SAVE_SCREENSHOT_AS: 'autolab:save-screenshot-as',
   START_ANDROID_MIRROR: 'autolab:start-android-mirror',
   STOP_ANDROID_MIRROR: 'autolab:stop-android-mirror',
+  START_ANDROID_RECORDING: 'autolab:start-android-recording',
+  STOP_ANDROID_RECORDING: 'autolab:stop-android-recording',
   SEND_ANDROID_INPUT: 'autolab:send-android-input',
+
+  // File Explorer (Local + Android)
+  LIST_LOCAL_DIR: 'autolab:list-local-dir',
+  GET_HOME_DIR: 'autolab:get-home-dir',
+  PICK_LOCAL_FILES: 'autolab:pick-local-files',
+  LIST_ANDROID_DIR: 'autolab:list-android-dir',
+  PUSH_ANDROID_FILE: 'autolab:push-android-file',
+  PULL_ANDROID_FILE: 'autolab:pull-android-file',
+  DELETE_ANDROID_PATH: 'autolab:delete-android-path',
+  MKDIR_ANDROID_PATH: 'autolab:mkdir-android-path',
+  RENAME_ANDROID_PATH: 'autolab:rename-android-path',
+  CANCEL_TRANSFER: 'autolab:cancel-transfer',
+  GET_TRANSFER_HISTORY: 'autolab:get-transfer-history',
+
+  // Application Manager
+  LIST_ANDROID_APPS: 'autolab:list-android-apps',
+  GET_ANDROID_APP_VERSION: 'autolab:get-android-app-version',
+  PICK_APK_FILES: 'autolab:pick-apk-files',
+  INSTALL_ANDROID_APK: 'autolab:install-android-apk',
+  APP_ACTION_ANDROID: 'autolab:app-action-android',
+  EXTRACT_ANDROID_APK: 'autolab:extract-android-apk',
+
+  // Live Logcat, Diagnostics & Console
+  START_LOGCAT: 'autolab:start-logcat',
+  STOP_LOGCAT: 'autolab:stop-logcat',
+  CLEAR_DEVICE_LOGCAT: 'autolab:clear-device-logcat',
+  EXPORT_TEXT_FILE: 'autolab:export-text-file',
+  GET_ANDROID_DIAGNOSTICS: 'autolab:get-android-diagnostics',
+  EXEC_ANDROID_SHELL: 'autolab:exec-android-shell',
+
+  // Workbench logs & events
   GET_RECENT_EVENTS: 'autolab:get-recent-events',
   GET_RECENT_LOGS: 'autolab:get-recent-logs',
   CLEAR_LOGS: 'autolab:clear-logs',
+
+  // Push events
   EVENT_DEVICES_UPDATED: 'autolab:event:devices-updated',
   EVENT_DEVICE_LIFECYCLE: 'autolab:event:device-lifecycle',
   EVENT_LOG_ENTRY: 'autolab:event:log-entry',
   EVENT_VIDEO_FRAME: 'autolab:event:video-frame',
-  EVENT_MIRROR_STATUS: 'autolab:event:mirror-status'
+  EVENT_MIRROR_STATUS: 'autolab:event:mirror-status',
+  EVENT_LOGCAT_BATCH: 'autolab:event:logcat-batch',
+  EVENT_LOGCAT_STATUS: 'autolab:event:logcat-status',
+  EVENT_TRANSFER_PROGRESS: 'autolab:event:transfer-progress'
 } as const;

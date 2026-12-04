@@ -16,9 +16,11 @@ import { NAV_SECTIONS } from '../shared/constants/navigation';
 import type { NavSectionId } from '../shared/types/device';
 import { Phase2Placeholder } from './components/Phase2Placeholder';
 import { StatusPill } from './components/StatusPill';
+import { AppManagerPage } from './features/app-manager/AppManagerPage';
 import { DashboardPage } from './features/dashboard/DashboardPage';
 import { DeviceManagerPage } from './features/device-manager/DeviceManagerPage';
 import { DeviceWorkspacePage } from './features/device-workspace/DeviceWorkspacePage';
+import { FileExplorerPage } from './features/file-explorer/FileExplorerPage';
 import { DiagnosticsPage } from './features/logcat/DiagnosticsPage';
 import { SettingsPage } from './features/settings/SettingsPage';
 import { useAutolab } from './hooks/useAutolab';
@@ -44,6 +46,7 @@ export function App() {
     logs,
     androidDevice,
     iosDevice,
+    selectedAndroidId,
     setSelectedAndroidId,
     setSelectedIosId,
     error,
@@ -61,7 +64,7 @@ export function App() {
           </div>
           <span className="text-sm font-bold tracking-tight">AutoLab Workbench</span>
           <span className="hidden text-xs text-slate-400 sm:inline">
-            Automotive Dual-Device Lab (Phase 1)
+            Automotive Dual-Device Lab (Phase 2)
           </span>
         </div>
 
@@ -71,7 +74,7 @@ export function App() {
             <span className="text-slate-300">HU:</span>
             <StatusPill
               state={androidDevice?.connectionState ?? 'offline'}
-              label={androidDevice ? androidDevice.name : 'None'}
+              label={androidDevice ? androidDevice.name : selectedAndroidId ? 'Disconnected' : 'None'}
             />
           </div>
           <div className="flex items-center gap-1.5 rounded-full border border-slate-800 bg-slate-950 px-2.5 py-1 text-[11px]">
@@ -93,6 +96,7 @@ export function App() {
             {NAV_SECTIONS.map((item) => {
               const Icon = SECTION_ICONS[item.id];
               const isActive = activeSection === item.id;
+              const isFuture = item.id === 'automation' || item.id === 'reports';
               return (
                 <button
                   key={item.id}
@@ -107,9 +111,9 @@ export function App() {
                     <Icon className="h-4 w-4 shrink-0" />
                     <span>{item.label}</span>
                   </span>
-                  {item.phase === 2 && (
+                  {isFuture && (
                     <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[9px] font-semibold text-slate-400">
-                      P2
+                      {item.id === 'automation' ? 'P5' : 'P6'}
                     </span>
                   )}
                 </button>
@@ -127,7 +131,7 @@ export function App() {
             </div>
             <div className="flex justify-between">
               <span>scrcpy</span>
-              <span className="font-mono text-slate-200">{capabilities?.scrcpy.available ? 'OK' : 'Phase 2'}</span>
+              <span className="font-mono text-slate-200">{capabilities?.scrcpy.available ? 'OK' : 'Missing'}</span>
             </div>
             <div className="flex justify-between">
               <span>libimobiledevice</span>
@@ -161,47 +165,36 @@ export function App() {
           {activeSection === 'workspace' && (
             <DeviceWorkspacePage
               devices={devices}
+              selectedAndroidId={selectedAndroidId}
               androidDevice={androidDevice}
               iosDevice={iosDevice}
               capabilities={capabilities}
               onSelectAndroid={(id) => setSelectedAndroidId(id || null)}
               onSelectIos={(id) => setSelectedIosId(id || null)}
               onRefresh={() => void refreshAll()}
+              onNavigate={setActiveSection}
             />
           )}
 
           {activeSection === 'devices' && (
-            <DeviceManagerPage devices={devices} onRefresh={() => void refreshAll()} />
-          )}
-
-          {activeSection === 'files' && (
-            <Phase2Placeholder
-              title="File Explorer"
-              phaseLabel="Scheduled for Phase 2"
-              description="Graphical Android Head Unit directory browser, drag-and-drop push/pull transfers, and transfer history."
-              plannedItems={[
-                'Browse /sdcard and /data/local/tmp over ADB',
-                'Drag-and-drop push & 1-click pull with progress',
-                'iOS sandboxed app Documents inspection (ifuse/AFC)'
-              ]}
+            <DeviceManagerPage
+              devices={devices}
+              onRefresh={() => void refreshAll()}
+              onSelectAndroid={(id) => setSelectedAndroidId(id)}
+              onOpenWorkspace={() => setActiveSection('workspace')}
             />
           )}
 
-          {activeSection === 'apps' && (
-            <Phase2Placeholder
-              title="Application Manager"
-              phaseLabel="Scheduled for Phase 2"
-              description="Install, update, launch, force-stop, clear data, extract APKs, and manage automotive packages."
-              plannedItems={[
-                'User & System APK listing with version metadata',
-                'APK drag-and-drop install & update',
-                'iOS app listing via ideviceinstaller / devicectl'
-              ]}
-            />
-          )}
+          {activeSection === 'files' && <FileExplorerPage androidDevice={androidDevice} />}
+
+          {activeSection === 'apps' && <AppManagerPage androidDevice={androidDevice} />}
 
           {activeSection === 'logs' && (
-            <DiagnosticsPage logs={logs} onClearLogs={() => void clearLogs()} />
+            <DiagnosticsPage
+              androidDevice={androidDevice}
+              systemLogs={logs}
+              onClearSystemLogs={() => void clearLogs()}
+            />
           )}
 
           {activeSection === 'automation' && (

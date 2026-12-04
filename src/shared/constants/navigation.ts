@@ -10,11 +10,11 @@ export interface NavSectionMeta {
 export const NAV_SECTIONS: NavSectionMeta[] = [
   { id: 'dashboard', label: 'Dashboard', phase: 1, description: 'Bench status, active devices & recent events' },
   { id: 'workspace', label: 'Device Workspace', phase: 1, description: 'Side-by-side Android HU & iPhone workspace' },
-  { id: 'devices', label: 'Device Manager', phase: 1, description: 'USB & Wi-Fi discovery and diagnostics' },
-  { id: 'files', label: 'File Explorer', phase: 2, description: 'Planned in Phase 2 — ADB file push/pull browser' },
-  { id: 'apps', label: 'Application Manager', phase: 2, description: 'Planned in Phase 2 — APK & IPA lifecycle' },
-  { id: 'logs', label: 'Logcat & Diagnostics', phase: 1, description: 'Unified structured logs & device events' },
-  { id: 'automation', label: 'Automation Studio', phase: 2, description: 'Planned in Phase 2 — Cross-device workflows' },
-  { id: 'reports', label: 'Test Reports', phase: 2, description: 'Planned in Phase 2 — HTML/JSON artifact reports' },
+  { id: 'devices', label: 'Device Manager', phase: 1, description: 'USB & Wi-Fi discovery, server & reconnect controls' },
+  { id: 'files', label: 'File Explorer', phase: 2, description: 'Dual-panel local & Android HU file browser' },
+  { id: 'apps', label: 'Application Manager', phase: 2, description: 'APK / split APK install, launch, extract & uninstall' },
+  { id: 'logs', label: 'Logcat & Diagnostics', phase: 2, description: 'Live Logcat, device diagnostics & ADB console' },
+  { id: 'automation', label: 'Automation Studio', phase: 2, description: 'Planned in Phase 5 — Cross-device workflows' },
+  { id: 'reports', label: 'Test Reports', phase: 2, description: 'Planned in Phase 6 — HTML/JSON artifact reports' },
   { id: 'settings', label: 'Settings', phase: 1, description: 'Toolchain status & environment configuration' }
 ];

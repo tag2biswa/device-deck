@@ -4,17 +4,24 @@ import {
   CornerDownLeft,
   Cpu,
   Delete,
+  FolderOpen,
+  Fullscreen,
   Home,
   Maximize2,
   Minimize2,
+  Package,
   Play,
   Power,
   RefreshCw,
   RotateCcw,
+  RotateCw,
+  Save,
   Send,
   ShieldAlert,
   Smartphone,
   Square,
+  Terminal,
+  Video,
   Volume1,
   Volume2,
   ZoomIn
@@ -24,6 +31,7 @@ import type {
   AndroidInputPayload,
   EnvironmentCapabilities,
   ManagedDevice,
+  NavSectionId,
   ScreenCaptureResult,
   VideoFramePacket
 } from '../../../shared/types/device';
@@ -32,12 +40,14 @@ import { getAutolabApi, hasAutolabBridge } from '../../services/autolabClient';
 
 interface Props {
   devices: ManagedDevice[];
+  selectedAndroidId: string | null;
   androidDevice: ManagedDevice | null;
   iosDevice: ManagedDevice | null;
   capabilities: EnvironmentCapabilities | null;
   onSelectAndroid: (id: string) => void;
   onSelectIos: (id: string) => void;
   onRefresh: () => void;
+  onNavigate: (section: NavSectionId) => void;
 }
 
 interface TouchRipple {
@@ -81,39 +91,49 @@ function parseDeviceResolution(resStr?: string): { width: number; height: number
 
 export function DeviceWorkspacePage({
   devices,
+  selectedAndroidId,
   androidDevice,
   iosDevice,
   capabilities,
   onSelectAndroid,
   onSelectIos,
-  onRefresh
+  onRefresh,
+  onNavigate
 }: Props) {
   const [androidShot, setAndroidShot] = useState<ScreenCaptureResult | null>(null);
   const [androidCaptureBusy, setAndroidCaptureBusy] = useState(false);
   const [androidError, setAndroidError] = useState<string | null>(null);
   const [mirrorActive, setMirrorActive] = useState(false);
   const [mirrorInfo, setMirrorInfo] = useState<string | null>(null);
+  const [recordingActive, setRecordingActive] = useState(false);
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [textInput, setTextInput] = useState('');
   const [ripples, setRipples] = useState<TouchRipple[]>([]);
   const [iosMessage, setIosMessage] = useState<string | null>(null);
 
-  // Resizable layout state
+  // Stream & Resizable layout controls
+  const [maxSize, setMaxSize] = useState(1080);
+  const [videoBitRate, setVideoBitRate] = useState(4_000_000);
+  const [maxFps, setMaxFps] = useState(30);
   const [splitPct, setSplitPct] = useState(55);
-  const [androidHeightPx, setAndroidHeightPx] = useState<number | null>(null); // null = Fit to panel
+  const [androidHeightPx, setAndroidHeightPx] = useState<number | null>(null);
   const [androidExpanded, setAndroidExpanded] = useState(false);
+  const [fullscreenOpen, setFullscreenOpen] = useState(false);
 
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const modalCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const decoderRef = useRef<VideoDecoder | null>(null);
   const configNalRef = useRef<Uint8Array | null>(null);
   const configuredCodecRef = useRef<string | null>(null);
   const waitingForKeyRef = useRef<boolean>(true);
   const dragStartRef = useRef<{ clientX: number; clientY: number; devX: number; devY: number; time: number } | null>(null);
+  const wheelLockRef = useRef<number>(0);
 
   const androidDevices = devices.filter((d) => d.platform === 'android');
   const iosDevices = devices.filter((d) => d.platform === 'ios');
-  const activeAndroidId = androidDevice?.id ?? null;
+  const activeAndroidId = androidDevice?.id ?? selectedAndroidId;
 
   const resetDecoder = () => {
     if (decoderRef.current && decoderRef.current.state !== 'closed') {
@@ -142,6 +162,8 @@ export function DeviceWorkspacePage({
       }
       if (st.mode === 'error' && st.message) {
         setAndroidError(st.message);
+      } else if (st.mode === 'disconnected') {
+        setAndroidError(st.message ?? 'Device disconnected — mirror stopped.');
       }
     });
 
@@ -163,16 +185,13 @@ export function DeviceWorkspacePage({
           configuredCodecRef.current = codec;
           const decoder = new VideoDecoder({
             output: (frame) => {
-              const canvas = canvasRef.current;
-              if (canvas) {
-                if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
-                  canvas.width = frame.displayWidth;
-                  canvas.height = frame.displayHeight;
+              for (const c of [canvasRef.current, modalCanvasRef.current]) {
+                if (!c) continue;
+                if (c.width !== frame.displayWidth || c.height !== frame.displayHeight) {
+                  c.width = frame.displayWidth;
+                  c.height = frame.displayHeight;
                 }
-                const ctx = canvas.getContext('2d');
-                if (ctx) {
-                  ctx.drawImage(frame, 0, 0);
-                }
+                c.getContext('2d')?.drawImage(frame, 0, 0);
               }
               frame.close();
             },
@@ -265,8 +284,7 @@ export function DeviceWorkspacePage({
     const stageEl = stageRef.current;
     const startY = e.clientY;
     const initialHeight =
-      androidHeightPx ??
-      Math.max(300, Math.round((stageEl?.clientHeight ?? 480) - 36));
+      androidHeightPx ?? Math.max(300, Math.round((stageEl?.clientHeight ?? 480) - 36));
 
     const onMove = (ev: PointerEvent) => {
       const delta = ev.clientY - startY;
@@ -294,11 +312,17 @@ export function DeviceWorkspacePage({
     }
   };
 
+  const handleSaveScreenshot = async () => {
+    if (!androidDevice) return;
+    const res = await getAutolabApi().saveScreenshotAs(androidDevice.id);
+    if (res.message) setStatusNotice(res.message);
+  };
+
   const handleToggleAndroidMirror = async () => {
     if (!androidDevice) return;
     if (!capabilities?.scrcpy.available) {
       setAndroidError(
-        capabilities?.scrcpy.reason ?? 'scrcpy is not installed. Use Capture Screenshot for real PNG frames.'
+        capabilities?.scrcpy.reason ?? 'scrcpy is not installed. Use Screenshot for real PNG frames.'
       );
       return;
     }
@@ -307,13 +331,13 @@ export function DeviceWorkspacePage({
     try {
       if (!mirrorActive) {
         setAndroidShot(null);
-        const res = await api.startAndroidMirror(androidDevice.id);
+        const res = await api.startAndroidMirror(androidDevice.id, { maxSize, videoBitRate, maxFps });
         if (!res.ok) {
           setAndroidError(res.message);
           return;
         }
         setMirrorActive(true);
-        setMirrorInfo('Connecting embedded scrcpy H.264 stream...');
+        setMirrorInfo(`Connecting ${maxSize}p @ ${maxFps}fps...`);
       } else {
         await api.stopAndroidMirror(androidDevice.id);
         setMirrorActive(false);
@@ -325,13 +349,33 @@ export function DeviceWorkspacePage({
     }
   };
 
+  const handleToggleRecording = async () => {
+    if (!androidDevice) return;
+    const api = getAutolabApi();
+    try {
+      if (!recordingActive) {
+        const res = await api.startAndroidRecording(androidDevice.id, { maxSize, videoBitRate, maxFps });
+        if (res.ok) {
+          setRecordingActive(true);
+          setStatusNotice(res.message);
+        } else if (res.message !== 'Screen recording cancelled.') {
+          setAndroidError(res.message);
+        }
+      } else {
+        const res = await api.stopAndroidRecording(androidDevice.id);
+        setRecordingActive(false);
+        setStatusNotice(res.message);
+      }
+    } catch (err) {
+      setAndroidError(err instanceof Error ? err.message : 'Recording error');
+    }
+  };
+
   const sendInput = async (payload: AndroidInputPayload) => {
     if (!androidDevice || androidDevice.connectionState !== 'online') return;
     try {
       const res = await getAutolabApi().sendAndroidInput(androidDevice.id, payload);
-      if (!res.ok) {
-        setAndroidError(res.message);
-      }
+      if (!res.ok) setAndroidError(res.message);
     } catch (err) {
       setAndroidError(err instanceof Error ? err.message : 'Failed to send input');
     }
@@ -358,6 +402,7 @@ export function DeviceWorkspacePage({
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!androidDevice || androidDevice.connectionState !== 'online') return;
+    e.currentTarget.focus();
     const coords = toPhysicalCoords(e.currentTarget, e.clientX, e.clientY);
     dragStartRef.current = {
       clientX: e.clientX,
@@ -403,13 +448,43 @@ export function DeviceWorkspacePage({
     }
   };
 
+  const handleWheelScroll = (e: React.WheelEvent<HTMLDivElement>) => {
+    if (!androidDevice || androidDevice.connectionState !== 'online') return;
+    const now = Date.now();
+    if (now - wheelLockRef.current < 180) return;
+    wheelLockRef.current = now;
+
+    const phys = parseDeviceResolution(androidDevice.resolution);
+    const cx = Math.round(phys.width / 2);
+    const cy = Math.round(phys.height / 2);
+    const dy = e.deltaY > 0 ? -360 : 360;
+    void sendInput({ type: 'swipe', x1: cx, y1: cy, x2: cx, y2: cy + dy, durationMs: 220 });
+  };
+
+  const handleSurfaceKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!androidDevice || androidDevice.connectionState !== 'online') return;
+    if (e.key === 'Backspace') {
+      e.preventDefault();
+      void sendInput({ type: 'key', key: 'KEYCODE_DEL' });
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      void sendInput({ type: 'key', key: 'KEYCODE_ENTER' });
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      void sendInput({ type: 'key', key: 'KEYCODE_BACK' });
+    } else if (e.key.length === 1 && !e.metaKey && !e.ctrlKey) {
+      e.preventDefault();
+      void sendInput({ type: 'text', text: e.key });
+    }
+  };
+
   const screenStyle =
     androidHeightPx !== null
       ? { height: `${androidHeightPx}px`, width: 'auto', maxWidth: 'none' }
       : { maxHeight: '100%', maxWidth: '100%', width: 'auto', height: 'auto' };
 
-  const bezelSizingClass =
-    androidHeightPx === null ? 'max-h-full max-w-full' : 'shrink-0';
+  const bezelSizingClass = androidHeightPx === null ? 'max-h-full max-w-full' : 'shrink-0';
+  const isAndroidDisconnected = Boolean(selectedAndroidId && !androidDevice);
 
   return (
     <div className="flex flex-1 flex-col overflow-hidden">
@@ -417,7 +492,7 @@ export function DeviceWorkspacePage({
         <div>
           <h1 className="text-sm font-bold text-slate-100">Dual-Device Workspace</h1>
           <p className="text-[11px] text-slate-400">
-            Drag the center divider or device corner handle to resize the emulator view
+            Embedded scrcpy H.264 stream, screen recording, touch/scroll/keyboard &amp; independent iPhone panel
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -428,7 +503,6 @@ export function DeviceWorkspacePage({
               setAndroidExpanded(false);
             }}
             className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:bg-slate-700"
-            title="Reset layout to default fit"
           >
             <RotateCcw className="h-3.5 w-3.5" />
             Reset Layout
@@ -443,23 +517,46 @@ export function DeviceWorkspacePage({
         </div>
       </div>
 
-      {/* Resizable Split Container */}
-      <div ref={splitContainerRef} className="flex flex-1 min-h-0 overflow-hidden p-3 gap-0">
+      <div ref={splitContainerRef} className="flex flex-1 min-h-0 overflow-hidden p-3">
         {/* LEFT PANEL: ANDROID HEAD UNIT */}
         <section
           style={{ width: androidExpanded ? '100%' : `${splitPct}%` }}
-          className="flex min-w-[300px] min-h-0 flex-col overflow-hidden rounded-xl border border-slate-800 bg-slate-900/60"
+          className="flex min-w-[320px] min-h-0 flex-col overflow-hidden rounded-xl border border-slate-800 bg-slate-900/60"
         >
+          {/* Header + Shortcuts */}
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900 px-3.5 py-2">
             <div className="flex items-center gap-2">
               <Cpu className="h-4 w-4 text-blue-400" />
               <span className="text-xs font-bold uppercase tracking-wider text-blue-300">
                 Android Head Unit
               </span>
+              <div className="ml-2 hidden items-center gap-1 sm:inline-flex">
+                <button
+                  onClick={() => onNavigate('files')}
+                  className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-[10.5px] text-slate-300 hover:bg-slate-700"
+                  title="Open File Explorer"
+                >
+                  <FolderOpen className="h-3 w-3" /> Files
+                </button>
+                <button
+                  onClick={() => onNavigate('apps')}
+                  className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-[10.5px] text-slate-300 hover:bg-slate-700"
+                  title="Open Application Manager"
+                >
+                  <Package className="h-3 w-3" /> Apps
+                </button>
+                <button
+                  onClick={() => onNavigate('logs')}
+                  className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-[10.5px] text-slate-300 hover:bg-slate-700"
+                  title="Open Logcat & Diagnostics"
+                >
+                  <Terminal className="h-3 w-3" /> Logs
+                </button>
+              </div>
             </div>
             <div className="flex items-center gap-2">
               <select
-                value={androidDevice?.id ?? ''}
+                value={activeAndroidId ?? ''}
                 onChange={(e) => handleSelectAndroid(e.target.value)}
                 className="rounded-md border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-200"
               >
@@ -469,14 +566,20 @@ export function DeviceWorkspacePage({
                     {d.name} ({d.connectionState})
                   </option>
                 ))}
+                {isAndroidDisconnected && selectedAndroidId && (
+                  <option value={selectedAndroidId}>{selectedAndroidId} (disconnected)</option>
+                )}
               </select>
-              <StatusPill state={androidDevice?.connectionState ?? 'offline'} label={androidDevice?.connectionState ?? 'none'} />
+              <StatusPill
+                state={androidDevice?.connectionState ?? 'offline'}
+                label={androidDevice?.connectionState ?? (isAndroidDisconnected ? 'disconnected' : 'none')}
+              />
             </div>
           </div>
 
-          {/* Device-Specific Toolbar + Resizer Controls */}
+          {/* Mirror & Stream Parameters Toolbar */}
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 bg-slate-950/60 px-3.5 py-1.5">
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               <button
                 onClick={() => void handleToggleAndroidMirror()}
                 disabled={!androidDevice || androidDevice.connectionState !== 'online'}
@@ -495,13 +598,67 @@ export function DeviceWorkspacePage({
                 className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-40"
               >
                 <Camera className="h-3.5 w-3.5" />
-                {androidCaptureBusy ? 'Capturing...' : 'Screenshot'}
+                {androidCaptureBusy ? 'Capturing...' : 'Snap'}
+              </button>
+              <button
+                onClick={() => void handleSaveScreenshot()}
+                disabled={!androidDevice || androidDevice.connectionState !== 'online'}
+                className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-slate-200 hover:bg-slate-700 disabled:opacity-40"
+                title="Save PNG screenshot to file"
+              >
+                <Save className="h-3 w-3" />
+              </button>
+              <button
+                onClick={() => void handleToggleRecording()}
+                disabled={!androidDevice || androidDevice.connectionState !== 'online'}
+                className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium disabled:opacity-40 ${
+                  recordingActive
+                    ? 'border-rose-500 bg-rose-600 text-white'
+                    : 'border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700'
+                }`}
+                title="Record Android screen to MP4"
+              >
+                <Video className="h-3.5 w-3.5" />
+                {recordingActive ? 'Stop Rec' : 'Rec'}
               </button>
             </div>
 
-            {/* Resize / Zoom Controls */}
-            <div className="flex items-center gap-2">
-              <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-300">
+            {/* Stream quality & sizing controls */}
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              <select
+                value={maxSize}
+                onChange={(e) => setMaxSize(Number(e.target.value))}
+                className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-slate-200"
+                title="Max resolution"
+              >
+                <option value={720}>720p</option>
+                <option value={1080}>1080p</option>
+                <option value={1440}>1440p</option>
+                <option value={1920}>1920p</option>
+              </select>
+              <select
+                value={videoBitRate}
+                onChange={(e) => setVideoBitRate(Number(e.target.value))}
+                className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-slate-200"
+                title="Video bitrate"
+              >
+                <option value={2_000_000}>2M</option>
+                <option value={4_000_000}>4M</option>
+                <option value={8_000_000}>8M</option>
+                <option value={12_000_000}>12M</option>
+              </select>
+              <select
+                value={maxFps}
+                onChange={(e) => setMaxFps(Number(e.target.value))}
+                className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-slate-200"
+                title="Max FPS"
+              >
+                <option value={15}>15fps</option>
+                <option value={30}>30fps</option>
+                <option value={60}>60fps</option>
+              </select>
+
+              <label className="inline-flex items-center gap-1 text-slate-300">
                 <ZoomIn className="h-3.5 w-3.5 text-slate-400" />
                 <input
                   type="range"
@@ -510,21 +667,25 @@ export function DeviceWorkspacePage({
                   step={20}
                   value={androidHeightPx ?? 480}
                   onChange={(e) => setAndroidHeightPx(Number(e.target.value))}
-                  className="w-20 accent-blue-500"
-                  title="Resize device view height"
+                  className="w-16 accent-blue-500"
                 />
-                <span className="w-12 font-mono text-[10.5px] text-slate-400">
-                  {androidHeightPx ? `${androidHeightPx}px` : 'Fit'}
-                </span>
               </label>
               {androidHeightPx !== null && (
                 <button
                   onClick={() => setAndroidHeightPx(null)}
-                  className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-[10.5px] text-slate-300 hover:bg-slate-700"
+                  className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300"
                 >
                   Fit
                 </button>
               )}
+              <button
+                onClick={() => setFullscreenOpen(true)}
+                disabled={!androidDevice || androidDevice.connectionState !== 'online'}
+                className="rounded border border-slate-700 bg-slate-800 p-1 text-slate-200 hover:bg-slate-700 disabled:opacity-40"
+                title="Full-screen view"
+              >
+                <Fullscreen className="h-3.5 w-3.5" />
+              </button>
               <button
                 onClick={() => setAndroidExpanded((v) => !v)}
                 className="rounded border border-slate-700 bg-slate-800 p-1 text-slate-200 hover:bg-slate-700"
@@ -535,12 +696,37 @@ export function DeviceWorkspacePage({
             </div>
           </div>
 
-          {/* Embedded Screen Visualization Area (Fills full available height & supports scrolling when zoomed) */}
+          {statusNotice && (
+            <div className="flex items-center justify-between border-b border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-[11px] text-emerald-200">
+              <span>{statusNotice}</span>
+              <button onClick={() => setStatusNotice(null)} className="underline">
+                Dismiss
+              </button>
+            </div>
+          )}
+
+          {/* Embedded Screen Visualization Area */}
           <div
             ref={stageRef}
             className="flex flex-1 min-h-0 flex-col items-center justify-center overflow-auto bg-slate-950 p-3"
           >
-            {!androidDevice ? (
+            {isAndroidDisconnected && selectedAndroidId ? (
+              <div className="max-w-sm rounded-xl border border-amber-500/40 bg-amber-500/10 p-5 text-center space-y-3">
+                <div className="text-sm font-semibold text-amber-200">Device Disconnected</div>
+                <p className="font-mono text-xs text-amber-300/80">{selectedAndroidId}</p>
+                <button
+                  onClick={async () => {
+                    const res = await getAutolabApi().reconnectAndroidDevice(selectedAndroidId);
+                    setStatusNotice(res.message);
+                    onRefresh();
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-500"
+                >
+                  <RotateCw className="h-3.5 w-3.5" />
+                  Attempt Reconnect
+                </button>
+              </div>
+            ) : !androidDevice ? (
               <div className="max-w-sm rounded-xl border border-dashed border-slate-800 p-6 text-center">
                 <Cpu className="mx-auto h-8 w-8 text-slate-600" />
                 <div className="mt-2 text-sm font-semibold text-slate-300">No Android Head Unit Connected</div>
@@ -549,22 +735,37 @@ export function DeviceWorkspacePage({
                 </p>
               </div>
             ) : androidDevice.connectionState !== 'online' ? (
-              <div className="max-w-sm rounded-xl border border-amber-500/30 bg-amber-500/10 p-5 text-center">
+              <div className="max-w-sm rounded-xl border border-amber-500/30 bg-amber-500/10 p-5 text-center space-y-2">
                 <div className="text-sm font-semibold text-amber-200">
                   {androidDevice.name} is {androidDevice.connectionState}
                 </div>
-                <p className="mt-1 text-xs text-amber-300/80">
+                <p className="text-xs text-amber-300/80">
                   {androidDevice.connectionState === 'unauthorized'
                     ? 'Accept the "Allow USB debugging?" authorization prompt on the Head Unit.'
-                    : 'Verify USB cable or ADB Wi-Fi connectivity.'}
+                    : 'Device is offline. Verify USB cable or click Reconnect.'}
                 </p>
+                <button
+                  onClick={async () => {
+                    const res = await getAutolabApi().reconnectAndroidDevice(androidDevice.id);
+                    setStatusNotice(res.message);
+                    onRefresh();
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white"
+                >
+                  <RotateCw className="h-3.5 w-3.5" /> Reconnect
+                </button>
               </div>
             ) : mirrorActive ? (
-              <div className={`relative flex ${bezelSizingClass} items-center justify-center rounded-2xl border-2 border-slate-700 bg-black p-1.5 shadow-2xl`}>
+              <div
+                className={`relative flex ${bezelSizingClass} items-center justify-center rounded-2xl border-2 border-slate-700 bg-black p-1.5 shadow-2xl`}
+              >
                 <div
+                  tabIndex={0}
                   onPointerDown={handlePointerDown}
                   onPointerUp={handlePointerUp}
-                  className="relative flex h-full w-full cursor-crosshair select-none items-center justify-center overflow-hidden rounded-xl"
+                  onWheel={handleWheelScroll}
+                  onKeyDown={handleSurfaceKeyDown}
+                  className="relative flex h-full w-full cursor-crosshair select-none items-center justify-center overflow-hidden rounded-xl outline-none"
                 >
                   <canvas ref={canvasRef} style={screenStyle} className="block object-contain" />
                   {ripples.map((r) => (
@@ -575,7 +776,6 @@ export function DeviceWorkspacePage({
                     />
                   ))}
                 </div>
-                {/* Bottom-Right Resize Grip Handle */}
                 <div
                   onPointerDown={startScreenResize}
                   title="Drag vertically to resize screen"
@@ -584,11 +784,16 @@ export function DeviceWorkspacePage({
               </div>
             ) : androidShot ? (
               <div className={`flex ${bezelSizingClass} flex-col items-center gap-1.5`}>
-                <div className={`relative flex ${bezelSizingClass} items-center justify-center rounded-2xl border-2 border-slate-700 bg-black p-1.5 shadow-2xl`}>
+                <div
+                  className={`relative flex ${bezelSizingClass} items-center justify-center rounded-2xl border-2 border-slate-700 bg-black p-1.5 shadow-2xl`}
+                >
                   <div
+                    tabIndex={0}
                     onPointerDown={handlePointerDown}
                     onPointerUp={handlePointerUp}
-                    className="relative flex cursor-crosshair select-none items-center justify-center overflow-hidden rounded-xl"
+                    onWheel={handleWheelScroll}
+                    onKeyDown={handleSurfaceKeyDown}
+                    className="relative flex cursor-crosshair select-none items-center justify-center overflow-hidden rounded-xl outline-none"
                   >
                     <img
                       src={androidShot.dataUrl}
@@ -697,7 +902,7 @@ export function DeviceWorkspacePage({
                 type="text"
                 value={textInput}
                 onChange={(e) => setTextInput(e.target.value)}
-                placeholder="Type text to HU..."
+                placeholder="Type text to HU (or click screen & type)..."
                 disabled={!androidDevice || androidDevice.connectionState !== 'online'}
                 className="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs text-slate-100 outline-none focus:border-blue-500 disabled:opacity-40"
               />
@@ -743,9 +948,9 @@ export function DeviceWorkspacePage({
               </div>
             </div>
             <div>
-              <div className="text-[10px] uppercase text-slate-500">Resolution</div>
+              <div className="text-[10px] uppercase text-slate-500">Stream / Res</div>
               <div className="truncate font-mono text-slate-200">
-                {mirrorInfo ? mirrorInfo.replace('Streaming ', '').replace(' H.264', '') : androidDevice?.resolution ?? '—'}
+                {mirrorInfo ? mirrorInfo.replace('Streaming ', '') : androidDevice?.resolution ?? '—'}
               </div>
             </div>
             <div>
@@ -764,7 +969,7 @@ export function DeviceWorkspacePage({
           />
         )}
 
-        {/* RIGHT PANEL: IPHONE / CARPLAY */}
+        {/* RIGHT PANEL: IPHONE / CARPLAY (Preserved Phase 1 Surface) */}
         {!androidExpanded && (
           <section className="flex flex-1 min-w-[260px] min-h-0 flex-col overflow-hidden rounded-xl border border-slate-800 bg-slate-900/60">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900 px-3.5 py-2">
@@ -871,6 +1076,44 @@ export function DeviceWorkspacePage({
           </section>
         )}
       </div>
+
+      {/* Full-Screen Modal */}
+      {fullscreenOpen && androidDevice && (
+        <div className="fixed inset-0 z-50 flex flex-col bg-slate-950/95 p-4" onClick={() => setFullscreenOpen(false)}>
+          <div
+            className="flex items-center justify-between border-b border-slate-800 pb-2 mb-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <span className="text-sm font-bold text-slate-100">
+              {androidDevice.name} — Full-Screen View ({mirrorInfo ?? androidDevice.resolution ?? 'Live'})
+            </span>
+            <button
+              onClick={() => setFullscreenOpen(false)}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1 text-xs text-slate-200"
+            >
+              <Minimize2 className="h-3.5 w-3.5" /> Exit Full Screen
+            </button>
+          </div>
+          <div className="flex flex-1 min-h-0 items-center justify-center" onClick={(e) => e.stopPropagation()}>
+            <div
+              tabIndex={0}
+              onPointerDown={handlePointerDown}
+              onPointerUp={handlePointerUp}
+              onWheel={handleWheelScroll}
+              onKeyDown={handleSurfaceKeyDown}
+              className="relative flex max-h-full max-w-full cursor-crosshair select-none items-center justify-center overflow-hidden rounded-2xl border-2 border-slate-700 bg-black p-1.5 outline-none"
+            >
+              {mirrorActive ? (
+                <canvas ref={modalCanvasRef} className="block max-h-[85vh] max-w-full object-contain" />
+              ) : androidShot ? (
+                <img src={androidShot.dataUrl} alt={androidDevice.name} className="block max-h-[85vh] max-w-full object-contain" />
+              ) : (
+                <div className="p-12 text-xs text-slate-400">Start Mirror or take a Snapshot to view full-screen.</div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -25,7 +25,7 @@ export function useAutolab() {
     const ioss = list.filter((d) => d.platform === 'ios');
 
     setSelectedAndroidId((prev) => {
-      if (prev && androids.some((d) => d.id === prev)) return prev;
+      if (prev) return prev;
       return androids.find((d) => d.connectionState === 'online')?.id ?? androids[0]?.id ?? null;
     });
 

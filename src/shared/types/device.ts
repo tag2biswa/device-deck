@@ -55,6 +55,7 @@ export interface AdbStatusInfo {
   available: boolean;
   executablePath: string | null;
   version: string | null;
+  serverRunning?: boolean;
   error?: string;
 }
 
@@ -99,6 +100,8 @@ export interface DiagnosticLogEntry {
   level: DiagnosticLogLevel;
   tag: string;
   pid?: string;
+  tid?: string;
+  raw?: string;
   message: string;
 }
 
@@ -120,6 +123,12 @@ export interface ScreenCaptureResult {
   byteLength: number;
 }
 
+export interface ScrcpyMirrorOptions {
+  maxSize?: number;
+  videoBitRate?: number;
+  maxFps?: number;
+}
+
 export interface VideoFramePacket {
   deviceId: string;
   codec: string;
@@ -134,7 +143,7 @@ export interface VideoFramePacket {
 export interface MirrorStatusEvent {
   deviceId: string;
   active: boolean;
-  mode: 'scrcpy-h264' | 'stopped' | 'error';
+  mode: 'scrcpy-h264' | 'stopped' | 'disconnected' | 'error';
   width?: number;
   height?: number;
   message?: string;
@@ -143,42 +152,177 @@ export interface MirrorStatusEvent {
 export type AndroidInputPayload =
   | { type: 'tap'; x: number; y: number }
   | { type: 'swipe'; x1: number; y1: number; x2: number; y2: number; durationMs?: number }
-  | { type: 'key'; key: 'KEYCODE_BACK' | 'KEYCODE_HOME' | 'KEYCODE_APP_SWITCH' | 'KEYCODE_POWER' | 'KEYCODE_VOLUME_UP' | 'KEYCODE_VOLUME_DOWN' | 'KEYCODE_ENTER' | 'KEYCODE_DEL' }
+  | {
+      type: 'key';
+      key:
+        | 'KEYCODE_BACK'
+        | 'KEYCODE_HOME'
+        | 'KEYCODE_APP_SWITCH'
+        | 'KEYCODE_POWER'
+        | 'KEYCODE_VOLUME_UP'
+        | 'KEYCODE_VOLUME_DOWN'
+        | 'KEYCODE_ENTER'
+        | 'KEYCODE_DEL';
+    }
   | { type: 'text'; text: string };
 
 export interface ConnectWifiRequest {
   hostPort: string;
+  pairingCode?: string;
 }
 
 export interface ActionResult {
   ok: boolean;
   message: string;
+  outputPath?: string;
+  exists?: boolean;
 }
 
-export interface AutolabSnapshot {
-  devices: ManagedDevice[];
-  capabilities: EnvironmentCapabilities;
-  events: DeviceLifecycleEvent[];
-  logs: DiagnosticLogEntry[];
-  monitoringActive: boolean;
+export interface FileEntryItem {
+  name: string;
+  path: string;
+  isDirectory: boolean;
+  isSymlink?: boolean;
+  symlinkTarget?: string | null;
+  sizeBytes: number;
+  modifiedAt: string;
+  permissions?: string;
+}
+
+export interface TransferProgressEvent {
+  transferId: string;
+  deviceId: string;
+  direction: 'push' | 'pull';
+  fileName: string;
+  status: 'running' | 'completed' | 'failed' | 'cancelled';
+  percent: number;
+  message?: string;
+}
+
+export interface TransferHistoryEntry {
+  id: string;
+  deviceId: string;
+  direction: 'push' | 'pull';
+  localPath: string;
+  remotePath: string;
+  sizeBytes: number;
+  status: 'completed' | 'failed' | 'cancelled';
+  error?: string;
+  timestamp: string;
+}
+
+export interface AndroidAppItem {
+  packageName: string;
+  apkPath: string | null;
+  isSystem: boolean;
+  versionName?: string;
+  versionCode?: string;
+}
+
+export type AndroidAppAction = 'launch' | 'force-stop' | 'clear-data' | 'uninstall';
+
+export interface LogcatBatchEvent {
+  deviceId: string;
+  entries: DiagnosticLogEntry[];
+}
+
+export interface LogcatStatusEvent {
+  deviceId: string;
+  active: boolean;
+  error?: string;
+}
+
+export interface AndroidDiagnosticsSnapshot {
+  deviceId: string;
+  capturedAt: string;
+  batteryLevel: number | null;
+  chargingState: string | null;
+  storageSummary: string | null;
+  memoryTotalMb: number | null;
+  memoryAvailableMb: number | null;
+  cpuInfo: string | null;
+  resolution: string | null;
+  foregroundApp: string | null;
+  androidVersion: string | null;
+  buildFingerprint: string | null;
+  uptime: string | null;
+}
+
+export interface ShellCommandResult {
+  stdout: string;
+  stderr: string;
+  exitCode: number;
+  durationMs: number;
 }
 
 export interface AutolabDesktopApi {
   getCapabilities: () => Promise<EnvironmentCapabilities>;
   listDevices: () => Promise<ManagedDevice[]>;
   refreshDevices: () => Promise<ManagedDevice[]>;
+
+  restartAdbServer: () => Promise<ActionResult>;
   connectAndroidWifi: (req: ConnectWifiRequest) => Promise<ActionResult>;
+  pairAndroidWifi: (req: ConnectWifiRequest) => Promise<ActionResult>;
   disconnectAndroidWifi: (hostPort: string) => Promise<ActionResult>;
+  reconnectAndroidDevice: (deviceId: string) => Promise<ActionResult>;
+
   captureScreenshot: (deviceId: string) => Promise<ScreenCaptureResult>;
-  startAndroidMirror: (deviceId: string) => Promise<ActionResult>;
+  saveScreenshotAs: (deviceId: string) => Promise<ActionResult>;
+  startAndroidMirror: (deviceId: string, options?: ScrcpyMirrorOptions) => Promise<ActionResult>;
   stopAndroidMirror: (deviceId: string) => Promise<ActionResult>;
+  startAndroidRecording: (deviceId: string, options?: ScrcpyMirrorOptions) => Promise<ActionResult>;
+  stopAndroidRecording: (deviceId: string) => Promise<ActionResult>;
   sendAndroidInput: (deviceId: string, payload: AndroidInputPayload) => Promise<ActionResult>;
+
+  getHomeDir: () => Promise<string>;
+  listLocalDir: (dirPath: string) => Promise<{ path: string; entries: FileEntryItem[] }>;
+  pickLocalFiles: () => Promise<string[]>;
+  listAndroidDir: (deviceId: string, remotePath: string) => Promise<{ path: string; entries: FileEntryItem[] }>;
+  pushAndroidFile: (
+    deviceId: string,
+    localPath: string,
+    remoteDir: string,
+    overwrite?: boolean
+  ) => Promise<ActionResult>;
+  pullAndroidFile: (
+    deviceId: string,
+    remotePath: string,
+    localDir: string,
+    overwrite?: boolean
+  ) => Promise<ActionResult>;
+  deleteAndroidPath: (deviceId: string, remotePath: string) => Promise<ActionResult>;
+  mkdirAndroidPath: (deviceId: string, remotePath: string) => Promise<ActionResult>;
+  renameAndroidPath: (deviceId: string, fromPath: string, toPath: string) => Promise<ActionResult>;
+  cancelTransfer: (transferId: string) => Promise<ActionResult>;
+  getTransferHistory: () => Promise<TransferHistoryEntry[]>;
+
+  listAndroidApps: (deviceId: string, includeSystem?: boolean) => Promise<AndroidAppItem[]>;
+  getAndroidAppVersion: (
+    deviceId: string,
+    packageName: string
+  ) => Promise<{ versionName?: string; versionCode?: string }>;
+  pickApkFiles: () => Promise<string[]>;
+  installAndroidApk: (deviceId: string, apkPaths: string[], updateExisting?: boolean) => Promise<ActionResult>;
+  appActionAndroid: (deviceId: string, packageName: string, action: AndroidAppAction) => Promise<ActionResult>;
+  extractAndroidApk: (deviceId: string, packageName: string, apkPath: string) => Promise<ActionResult>;
+
+  startLogcat: (deviceId: string) => Promise<ActionResult>;
+  stopLogcat: (deviceId: string) => Promise<ActionResult>;
+  clearDeviceLogcat: (deviceId: string) => Promise<ActionResult>;
+  exportTextFile: (defaultName: string, content: string) => Promise<ActionResult>;
+  getAndroidDiagnostics: (deviceId: string) => Promise<AndroidDiagnosticsSnapshot>;
+  execAndroidShell: (deviceId: string, command: string) => Promise<ShellCommandResult>;
+
   getRecentEvents: () => Promise<DeviceLifecycleEvent[]>;
   getRecentLogs: () => Promise<DiagnosticLogEntry[]>;
   clearLogs: () => Promise<void>;
+
   onDevicesUpdated: (cb: (devices: ManagedDevice[]) => void) => () => void;
   onDeviceEvent: (cb: (event: DeviceLifecycleEvent) => void) => () => void;
   onLogEntry: (cb: (entry: DiagnosticLogEntry) => void) => () => void;
   onVideoFrame: (cb: (packet: VideoFramePacket) => void) => () => void;
   onMirrorStatus: (cb: (status: MirrorStatusEvent) => void) => () => void;
+  onLogcatBatch: (cb: (batch: LogcatBatchEvent) => void) => () => void;
+  onLogcatStatus: (cb: (status: LogcatStatusEvent) => void) => () => void;
+  onTransferProgress: (cb: (progress: TransferProgressEvent) => void) => () => void;
 }
